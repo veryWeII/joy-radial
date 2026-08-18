@@ -15,6 +15,8 @@ static std::atomic<bool> g_triggerDown{false};
 static std::atomic<bool> g_cursorLocked{false};
 static std::atomic<unsigned int> g_triggerVk{192}; // VK_OEM_3 (` / ~)
 static std::atomic<bool> g_suppressNextTriggerUp{false};
+static std::atomic<bool> g_hookEnabled{true};
+static std::atomic<bool> g_ctrlToggleDown{false};
 static std::atomic<int> g_fps{120};
 static std::atomic<long long> g_throttleIntervalUs{8333}; // 120Hz 默认
 static std::atomic<bool> g_watchdogRunning{false};
@@ -60,6 +62,7 @@ static void InternalUnlock() {
     }
     g_isJoystickMode.store(false);
     g_triggerDown.store(false);
+    g_ctrlToggleDown.store(false);
     g_accumDx.store(0);
     g_accumDy.store(0);
 }
@@ -114,6 +117,11 @@ static LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lP
         bool keyUp = (wParam == WM_KEYUP || wParam == WM_SYSKEYUP);
         unsigned int triggerVk = g_triggerVk.load();
 
+        if (keyUp) {
+            if (vkCode == VK_CONTROL || vkCode == VK_LCONTROL || vkCode == VK_RCONTROL || vkCode == triggerVk) {
+                g_ctrlToggleDown.store(false);
+            }
+        }
         if (vkCode == VK_ESCAPE && keyDown) {
             if (g_isJoystickMode.load() || g_triggerDown.load() || g_cursorLocked.load()) {
                 g_suppressNextTriggerUp.store(true);
@@ -125,6 +133,34 @@ static LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lP
         }
 
         if (vkCode == triggerVk) {
+            bool isCtrlOnly = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 &&
+                              (GetAsyncKeyState(VK_SHIFT) & 0x8000) == 0 &&
+                              (GetAsyncKeyState(VK_MENU) & 0x8000) == 0;
+            if (isCtrlOnly) {
+                if (keyDown) {
+                    bool isFirst = !g_ctrlToggleDown.exchange(true);
+                    if (isFirst) {
+                        bool nextState = !g_hookEnabled.load();
+                        g_hookEnabled.store(nextState);
+                        if (!nextState) {
+                            InternalUnlock();
+                        }
+                        DispatchJoystickEvent("toggle_enabled", nextState ? 1 : 0, 0, 0, 0);
+                    }
+                } else if (keyUp) {
+                    g_ctrlToggleDown.store(false);
+                }
+                return 1; // 吞噬该热键
+            }
+
+            if (keyUp) {
+                g_ctrlToggleDown.store(false);
+            }
+
+            if (!g_hookEnabled.load()) {
+                return CallNextHookEx(g_keyboardHook, nCode, wParam, lParam);
+            }
+
             if (keyDown) {
                 bool isFirstDown = !g_triggerDown.exchange(true);
                 if (isFirstDown) {
@@ -141,6 +177,9 @@ static LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lP
                 }
             }
         } else {
+            if (keyUp && (vkCode == VK_CONTROL || vkCode == VK_LCONTROL || vkCode == VK_RCONTROL)) {
+                g_ctrlToggleDown.store(false);
+            }
             DispatchJoystickEvent(keyDown ? "keydown" : "keyup", (int)vkCode, 0, 0, 0);
         }
 
@@ -310,6 +349,18 @@ extern "C" {
 __declspec(dllexport) void set_trigger_vk(unsigned int vk) {
     g_triggerVk.store(vk);
     g_triggerDown.store(false);
+    g_ctrlToggleDown.store(false);
+}
+__declspec(dllexport) void set_hook_enabled(bool enable) {
+    g_hookEnabled.store(enable);
+    g_ctrlToggleDown.store(false);
+    if (!enable) {
+        InternalUnlock();
+    }
+}
+
+__declspec(dllexport) bool is_hook_enabled() {
+    return g_hookEnabled.load();
 }
 
 __declspec(dllexport) void set_joystick_mode(bool enable) {

@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod action_executor;
+mod autostart;
 mod config;
 mod native_hook;
 mod status;
@@ -139,14 +140,23 @@ async fn save_config(
         let _ = write_json_file(&theme_config_path, theme_part);
     }
 
-    if let Some(settings_part) = config.get("appSettings") {
+    if let Some(settings_part) = config.get("appSettings").or_else(|| config.get("settings")) {
         if let Some(perf_mode) = settings_part.get("performanceMode").and_then(|v| v.as_str()) {
             native_hook::apply_performance_mode(perf_mode);
         }
-        let _ = write_json_file(&app_settings_path, settings_part);
-    } else if let Some(settings_part) = config.get("settings") {
-        if let Some(perf_mode) = settings_part.get("performanceMode").and_then(|v| v.as_str()) {
-            native_hook::apply_performance_mode(perf_mode);
+        if let Some(val) = settings_part
+            .get("launchAtLogin")
+            .or_else(|| settings_part.get("launch_at_login"))
+        {
+            let enable = val.as_bool().unwrap_or(false);
+            if let Err(err) = autostart::set_launch_at_login(enable) {
+                append_log("WARN", &format!("设置开机自启动失败: {err}"));
+            } else {
+                append_log(
+                    "INFO",
+                    &format!("开机自启动状态更新成功: launchAtLogin = {enable}"),
+                );
+            }
         }
         let _ = write_json_file(&app_settings_path, settings_part);
     }
@@ -372,27 +382,53 @@ async fn toggle_radial_menu(app: AppHandle, show: Option<bool>) -> Result<(), St
     }
     Ok(())
 }
+
+#[tauri::command]
+async fn hide_hud_toast(app: AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("hud_toast") {
+        #[cfg(target_os = "windows")]
+        if let Ok(raw_hwnd) = window.hwnd() {
+            let hwnd = windows::Win32::Foundation::HWND(raw_hwnd.0 as _);
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                    hwnd,
+                    windows::Win32::UI::WindowsAndMessaging::SW_HIDE,
+                );
+            }
+        }
+        let _ = window.hide();
+    }
+    Ok(())
+}
 fn show_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
+        let _ = window.set_focus();
+
+        #[cfg(target_os = "windows")]
         if let Ok(raw_hwnd) = window.hwnd() {
             use windows::Win32::UI::WindowsAndMessaging::{
-                ShowWindow, SetForegroundWindow, BringWindowToTop, SW_RESTORE, SW_SHOW
+                ShowWindow, SetForegroundWindow, BringWindowToTop, IsIconic, IsWindowVisible,
+                SW_RESTORE, SW_SHOW, SW_SHOWNORMAL
             };
             use windows::Win32::Foundation::HWND;
             let hwnd = HWND(raw_hwnd.0 as _);
             unsafe {
-                let _ = ShowWindow(hwnd, SW_RESTORE);
-                let _ = ShowWindow(hwnd, SW_SHOW);
+                if IsIconic(hwnd).as_bool() {
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                } else if !IsWindowVisible(hwnd).as_bool() {
+                    let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+                } else {
+                    let _ = ShowWindow(hwnd, SW_SHOW);
+                }
                 let _ = BringWindowToTop(hwnd);
                 let _ = SetForegroundWindow(hwnd);
             }
         }
-        let _ = window.set_focus();
-        append_log("INFO", "show_main_window successfully restored and brought to foreground");
+        append_log("INFO", "show_main_window: Main window successfully displayed and brought to foreground");
     } else {
-        append_log("ERROR", "show_main_window failed: main window not found");
+        append_log("ERROR", "show_main_window: Main window not found");
     }
 }
 
@@ -406,6 +442,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
+
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
@@ -429,22 +466,50 @@ fn main() {
             get_logs,
             clear_logs,
             select_path,
-            toggle_radial_menu
+            toggle_radial_menu,
+            hide_hud_toast,
         ])
         .setup(|app| {
             append_log(
                 "INFO",
                 "Tauri setup completed; Rust input hook enabled for Vue radial menu",
             );
+            // 读取 app-settings.json 自愈注册表开机自启动项
+            let config_dir = get_config_dir();
+            let appdata_settings_path = config_dir.join("app-settings.json");
+            let root_settings_path = std::env::current_dir()
+                .unwrap_or_else(|_| std::path::PathBuf::from("."))
+                .join("app-settings.json");
+            let app_settings: config::AppSettings = config::read_json_file(&appdata_settings_path)
+                .or_else(|| config::read_json_file(&root_settings_path))
+                .unwrap_or_default();
 
-            // 预对齐隐藏的 radial_menu 窗口尺寸与位置
+            if app_settings.launch_at_login {
+                if let Err(err) = autostart::set_launch_at_login(true) {
+                    append_log("WARN", &format!("启动自愈注册表自启动项失败: {err}"));
+                } else {
+                    append_log("INFO", "启动自愈: 已同步注册表开机自启动路径");
+                }
+            }
+
+            let args: Vec<String> = std::env::args().collect();
+            let should_start_minimized = app_settings.start_minimized
+                || args.iter().any(|arg| arg == "--minimized" || arg == "--start-minimized" || arg == "--background");
+
+            if should_start_minimized {
+                if let Some(main_win) = app.get_webview_window("main") {
+                    let _ = main_win.hide();
+                    append_log("INFO", "Main window started minimized to system tray per config/args");
+                }
+            }
+
+
+            // 预对齐隐藏的 radial_menu 窗口尺寸与位置并预填充 LAST_MONITOR 缓存
             if let Some(radial_win) = app.get_webview_window("radial_menu") {
-                let monitor = native_hook::active_monitor_rect();
-                let width = (monitor.right - monitor.left).max(1);
-                let height = (monitor.bottom - monitor.top).max(1);
+                let (left, top, width, height) = native_hook::init_monitor_cache();
                 let _ = radial_win.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
-                    monitor.left,
-                    monitor.top,
+                    left,
+                    top,
                 )));
                 let _ = radial_win.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
                     width as u32,
@@ -459,12 +524,34 @@ fn main() {
                         let _ = SetWindowPos(
                             hwnd,
                             HWND_TOPMOST,
-                            monitor.left,
-                            monitor.top,
+                            left,
+                            top,
                             width,
                             height,
                             SWP_NOACTIVATE,
                         );
+                    }
+                }
+            }
+
+            // 设置 hud_toast 窗口 100% 鼠标穿透、无焦点且不在任务栏/Alt+Tab显示
+            if let Some(hud_win) = app.get_webview_window("hud_toast") {
+                #[cfg(target_os = "windows")]
+                if let Ok(raw_hwnd) = hud_win.hwnd() {
+                    use windows::Win32::UI::WindowsAndMessaging::{
+                        GetWindowLongW, SetWindowLongW, GWL_EXSTYLE,
+                        WS_EX_TRANSPARENT, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_LAYERED, WS_EX_TOPMOST
+                    };
+                    let hwnd = HWND(raw_hwnd.0 as _);
+                    unsafe {
+                        let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+                        let new_style = ex_style
+                            | (WS_EX_TRANSPARENT.0 as i32)
+                            | (WS_EX_NOACTIVATE.0 as i32)
+                            | (WS_EX_TOOLWINDOW.0 as i32)
+                            | (WS_EX_LAYERED.0 as i32)
+                            | (WS_EX_TOPMOST.0 as i32);
+                        let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, new_style);
                     }
                 }
             }
@@ -479,7 +566,7 @@ fn main() {
                 .cloned()
                 .unwrap_or_else(|| tauri::include_image!("icons/icon.png"));
 
-            let _tray = TrayIconBuilder::new()
+            let _tray = TrayIconBuilder::with_id("main-tray")
                 .icon(tray_icon)
                 .menu(&menu)
                 .show_menu_on_left_click(false)
@@ -503,7 +590,7 @@ fn main() {
                             button: MouseButton::Left,
                             ..
                         } => {
-                            append_log("INFO", "Tray icon left clicked");
+                            append_log("INFO", "Tray icon left click/double-click event triggered");
                             show_main_window(tray.app_handle());
                         }
                         _ => {}

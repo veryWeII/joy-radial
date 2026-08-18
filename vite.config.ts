@@ -27,6 +27,7 @@ export default defineConfig({
       input: {
         main: resolve(__dirname, 'index.html'),
         caller: resolve(__dirname, 'caller.html'),
+        hud: resolve(__dirname, 'hud.html'),
       },
     },
   },

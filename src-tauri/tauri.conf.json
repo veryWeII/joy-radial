@@ -32,6 +32,20 @@
         "skipTaskbar": true,
         "visible": false,
         "url": "caller.html"
+      },
+      {
+        "label": "hud_toast",
+        "title": "JoyRadial HUD",
+        "width": 280,
+        "height": 64,
+        "resizable": false,
+        "transparent": true,
+        "decorations": false,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "url": "hud.html"
       }
     ],
     "security": {

@@ -12,7 +12,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, SetWindowPos, ShowWindow, HWND_TOPMOST, SM_CXVIRTUALSCREEN,
     SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE,
-    SW_HIDE,
+    SWP_SHOWWINDOW, SW_HIDE,
 };
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 static LAST_MONITOR: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
@@ -35,9 +35,25 @@ extern "C" {
     fn set_trigger_vk(vk: u32);
     fn set_joystick_mode(enable: bool);
     fn set_joystick_fps(fps: i32);
+    fn set_hook_enabled(enable: bool);
+    fn is_hook_enabled() -> bool;
     fn start_native_hook(event_cb: JoystickEventCallback, log_cb: LogCallback);
     #[allow(dead_code)]
     fn stop_native_hook();
+}
+
+#[allow(dead_code)]
+pub fn set_enabled(enable: bool) {
+    unsafe {
+        set_hook_enabled(enable);
+    }
+}
+
+#[allow(dead_code)]
+pub fn is_enabled() -> bool {
+    unsafe {
+        is_hook_enabled()
+    }
 }
 
 pub fn apply_performance_mode(mode: &str) {
@@ -90,6 +106,56 @@ extern "C" fn on_c_joystick_event(
         .to_str()
         .unwrap_or("");
 
+    if event_type == "toggle_enabled" {
+        let enabled = vk_code != 0;
+        if let Some(app) = APP_HANDLE.get() {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                append_log("INFO", &format!("Radial menu hotkey toggled: enabled={}", enabled));
+
+                // 0 毫秒即时自适应定位到当前活动屏幕工作区右下角并无焦点展示
+                if let Some(hud_win) = app.get_webview_window("hud_toast") {
+                    let work_rect = active_monitor_work_rect();
+                    let toast_w = 280;
+                    let toast_h = 64;
+                    let margin = 24;
+                    let pos_x = work_rect.right - toast_w - margin;
+                    let pos_y = work_rect.bottom - toast_h - margin;
+
+                    let _ = hud_win.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
+                        pos_x,
+                        pos_y,
+                    )));
+                    let _ = hud_win.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
+                        toast_w as u32,
+                        toast_h as u32,
+                    )));
+
+                    #[cfg(target_os = "windows")]
+                    if let Ok(raw_hwnd) = hud_win.hwnd() {
+                        let hwnd = HWND(raw_hwnd.0 as _);
+                        unsafe {
+                            let _ = SetWindowPos(
+                                hwnd,
+                                HWND_TOPMOST,
+                                pos_x,
+                                pos_y,
+                                toast_w,
+                                toast_h,
+                                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                            );
+                        }
+                    }
+                    let _ = hud_win.show();
+                }
+
+                let _ = app.emit("hud-toast", json!({ "enabled": enabled }));
+                let _ = app.emit("wheel-enabled-changed", json!({ "enabled": enabled }));
+            });
+        }
+        return;
+    }
+
     let is_hotkey_down = vk_code as u32 == HOTKEY_VK && event_type == "keydown";
     let is_hotkey_up = vk_code as u32 == HOTKEY_VK && event_type == "keyup";
     let is_cancel = event_type == "cancel";
@@ -98,8 +164,11 @@ extern "C" fn on_c_joystick_event(
         IS_JOYSTICK_MODE.store(false, Ordering::SeqCst);
         unsafe { set_joystick_mode(false); }
         if let Some(app) = APP_HANDLE.get() {
-            let _ = app.emit("joystick-reset", ());
-            hide_radial_menu(app, false);
+            let app = app.clone();
+            std::thread::spawn(move || {
+                let _ = app.emit("joystick-reset", ());
+                hide_radial_menu(&app, false);
+            });
         }
         return;
     }
@@ -108,7 +177,10 @@ extern "C" fn on_c_joystick_event(
         IS_JOYSTICK_MODE.store(false, Ordering::SeqCst);
         unsafe { set_joystick_mode(false); }
         if let Some(app) = APP_HANDLE.get() {
-            hide_radial_menu(app, true);
+            let app = app.clone();
+            std::thread::spawn(move || {
+                hide_radial_menu(&app, true);
+            });
         }
         return;
     }
@@ -120,8 +192,11 @@ extern "C" fn on_c_joystick_event(
             IS_JOYSTICK_MODE.store(true, Ordering::SeqCst);
             unsafe { set_joystick_mode(true); }
             if let Some(app) = APP_HANDLE.get() {
+                let app = app.clone();
                 let session_id = JOYSTICK_SESSION_ID.fetch_add(1, Ordering::SeqCst) + 1;
-                show_radial_menu(app, session_id);
+                std::thread::spawn(move || {
+                    show_radial_menu(&app, session_id);
+                });
             }
         }
         return;
@@ -172,6 +247,48 @@ pub fn active_monitor_rect() -> RECT {
     }
 }
 
+pub fn active_monitor_work_rect() -> RECT {
+    unsafe {
+        let mut cursor = POINT { x: 0, y: 0 };
+        let cursor_ok = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut cursor).is_ok();
+        let monitor: HMONITOR = if cursor_ok {
+            MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST)
+        } else {
+            MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTONEAREST)
+        };
+
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            rcMonitor: RECT::default(),
+            rcWork: RECT::default(),
+            dwFlags: 0,
+        };
+
+        if !monitor.is_invalid() && GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return info.rcWork;
+        }
+
+        let left = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        RECT {
+            left,
+            top,
+            right: left + GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            bottom: top + GetSystemMetrics(SM_CYVIRTUALSCREEN),
+        }
+    }
+}
+
+pub fn init_monitor_cache() -> (i32, i32, i32, i32) {
+    let monitor = active_monitor_rect();
+    let width = (monitor.right - monitor.left).max(1);
+    let height = (monitor.bottom - monitor.top).max(1);
+    let current_rect = (monitor.left, monitor.top, width, height);
+    let mut last = LAST_MONITOR.lock().unwrap();
+    *last = Some(current_rect);
+    current_rect
+}
+
 fn show_radial_menu(app: &AppHandle, session_id: u64) {
     let monitor = active_monitor_rect();
     let width = (monitor.right - monitor.left).max(1);
@@ -216,9 +333,16 @@ fn show_radial_menu(app: &AppHandle, session_id: u64) {
             }
         }
 
+        // 关键竞态防御：呼出前校验 session_id 与摇杆模式
+        if !IS_JOYSTICK_MODE.load(Ordering::SeqCst)
+            || JOYSTICK_SESSION_ID.load(Ordering::SeqCst) != session_id
+        {
+            return;
+        }
+
         let _ = window.show();
 
-        // 关键竞态防御：校验 session_id 与摇杆模式
+        // 呼出后再次校验 session_id 与摇杆模式（防止 show 期间被释放）
         if !IS_JOYSTICK_MODE.load(Ordering::SeqCst)
             || JOYSTICK_SESSION_ID.load(Ordering::SeqCst) != session_id
         {
