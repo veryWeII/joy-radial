@@ -10,6 +10,7 @@ typedef void (*LogCallback)(const char* level, const char* msg);
 
 static std::atomic<bool> g_isJoystickMode{false};
 static std::atomic<bool> g_triggerDown{false};
+static std::atomic<bool> g_cursorLocked{false};
 static std::atomic<unsigned int> g_triggerVk{192}; // VK_OEM_3 (` / ~)
 static JoystickEventCallback g_eventCb = nullptr;
 static LogCallback g_logCb = nullptr;
@@ -18,8 +19,6 @@ static HHOOK g_keyboardHook = NULL;
 static HHOOK g_mouseHook = NULL;
 static HWND g_messageWindow = NULL;
 static HINSTANCE g_hInstance = NULL;
-
-static RECT g_originalClipRect = {0, 0, 0, 0};
 
 static LONG g_lastRawX = 0;
 static LONG g_lastRawY = 0;
@@ -38,32 +37,31 @@ static void DispatchJoystickEvent(const char* type, int vkCode, int dx, int dy, 
 
 
 static void InternalUnlock() {
-    if (g_isJoystickMode.exchange(false)) {
-        ClipCursor(&g_originalClipRect);
-        while (ShowCursor(TRUE) < 0);
+    if (g_cursorLocked.exchange(false) || g_isJoystickMode.load()) {
+        ClipCursor(NULL); // Windows 标准彻底释放全屏光标限制
+        while (ShowCursor(TRUE) < 0); // 确保光标 100% 恢复可见
         g_hasLastRaw = false;
         CLog("INFO", "C++ InternalUnlock executed. Cursor unclipped & restored");
     }
+    g_isJoystickMode.store(false);
+    g_triggerDown.store(false);
 }
 
 static void InternalLock() {
-    if (!g_isJoystickMode.exchange(true)) {
-        GetClipCursor(&g_originalClipRect);
-
+    g_isJoystickMode.store(true);
+    if (!g_cursorLocked.exchange(true)) {
         POINT pt;
-        GetCursorPos(&pt);
-        g_lastRawX = pt.x;
-        g_lastRawY = pt.y;
-        g_hasLastRaw = true;
-
-        RECT lockRect = {pt.x, pt.y, pt.x + 1, pt.y + 1};
-        ClipCursor(&lockRect); // Lock physical cursor to 1x1 spot
-
-        while (ShowCursor(FALSE) >= 0); // Hide cursor
-
-        char buf[256];
-        snprintf(buf, sizeof(buf), "C++ InternalLock executed at (%ld, %ld). Cursor locked to 1x1 spot & hidden", pt.x, pt.y);
-        CLog("INFO", buf);
+        if (GetCursorPos(&pt)) {
+            g_lastRawX = pt.x;
+            g_lastRawY = pt.y;
+            g_hasLastRaw = true;
+            RECT rect = { pt.x, pt.y, pt.x + 1, pt.y + 1 };
+            ClipCursor(&rect);
+            char buf[256];
+            snprintf(buf, sizeof(buf), "C++ InternalLock executed at (%ld, %ld). Cursor locked to 1x1 spot & hidden", pt.x, pt.y);
+            CLog("INFO", buf);
+        }
+        while (ShowCursor(FALSE) >= 0);
     }
 }
 
@@ -82,20 +80,14 @@ static LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lP
         bool keyUp = (wParam == WM_KEYUP || wParam == WM_SYSKEYUP);
         unsigned int triggerVk = g_triggerVk.load();
 
-        static bool s_keyState[256] = {false};
-        bool isRepeat = false;
-        if (keyDown) {
-            if (vkCode < 256) {
-                isRepeat = s_keyState[vkCode];
-                s_keyState[vkCode] = true;
+        if (vkCode == VK_ESCAPE && keyDown) {
+            if (g_isJoystickMode.load() || g_triggerDown.load() || g_cursorLocked.load()) {
+                InternalUnlock();
+                DispatchJoystickEvent("cancel", 0, 0, 0, 0);
+                return 1; // 拦截 ESC，防止打扰前台其他程序，并已彻底脱锁
             }
-        } else if (keyUp) {
-            if (vkCode < 256) {
-                s_keyState[vkCode] = false;
-            }
+            return CallNextHookEx(g_keyboardHook, nCode, wParam, lParam);
         }
-        bool curTriggerDown = g_triggerDown.load();
-
 
         if (vkCode == triggerVk) {
             if (keyDown) {
@@ -104,22 +96,15 @@ static LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lP
                     DispatchJoystickEvent("keydown", (int)vkCode, 0, 0, 0);
                 }
             } else if (keyUp) {
-                bool wasDown = g_triggerDown.exchange(false);
-                if (wasDown) {
-                    DispatchJoystickEvent("keyup", (int)vkCode, 0, 0, 0);
-                }
+                g_triggerDown.store(false);
+                InternalUnlock(); // C++ 本地保底立刻释放光标，防止 Rust 延迟
+                DispatchJoystickEvent("keyup", (int)vkCode, 0, 0, 0); // 无条件派发
             }
         } else {
             DispatchJoystickEvent(keyDown ? "keydown" : "keyup", (int)vkCode, 0, 0, 0);
         }
 
         if (g_isJoystickMode.load()) {
-            if (vkCode == VK_ESCAPE && keyDown) {
-                g_triggerDown.store(false);
-                InternalUnlock();
-                DispatchJoystickEvent("cancel", 0, 0, 0, 0);
-                return CallNextHookEx(g_keyboardHook, nCode, wParam, lParam);
-            }
             if (vkCode == triggerVk && keyUp) {
                 return CallNextHookEx(g_keyboardHook, nCode, wParam, lParam);
             }

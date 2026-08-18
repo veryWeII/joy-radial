@@ -79,20 +79,40 @@ extern "C" fn on_c_joystick_event(
     let is_hotkey_up = vk_code as u32 == HOTKEY_VK && event_type == "keyup";
     let is_cancel = event_type == "cancel";
 
+    if is_cancel {
+        IS_JOYSTICK_MODE.store(false, Ordering::SeqCst);
+        unsafe { set_joystick_mode(false); }
+        if let Some(app) = APP_HANDLE.get() {
+            hide_radial_menu(app, false);
+        }
+        return;
+    }
+
+    if is_hotkey_up {
+        IS_JOYSTICK_MODE.store(false, Ordering::SeqCst);
+        unsafe { set_joystick_mode(false); }
+        if let Some(app) = APP_HANDLE.get() {
+            hide_radial_menu(app, true);
+        }
+        return;
+    }
+
+    if is_hotkey_down {
+        if !IS_JOYSTICK_MODE.load(Ordering::SeqCst) {
+            JOYSTICK_EVENT_DISPATCH_LOGGED.store(false, Ordering::SeqCst);
+            JOYSTICK_EVENT_DISPATCH_ERROR_LOGGED.store(false, Ordering::SeqCst);
+            IS_JOYSTICK_MODE.store(true, Ordering::SeqCst);
+            unsafe { set_joystick_mode(true); }
+            if let Some(app) = APP_HANDLE.get() {
+                let session_id = JOYSTICK_SESSION_ID.fetch_add(1, Ordering::SeqCst) + 1;
+                show_radial_menu(app, session_id);
+            }
+        }
+        return;
+    }
+
     if IS_JOYSTICK_MODE.load(Ordering::SeqCst) {
-        if is_cancel {
-            IS_JOYSTICK_MODE.store(false, Ordering::SeqCst);
-            unsafe { set_joystick_mode(false); }
-            if let Some(app) = APP_HANDLE.get() {
-                hide_radial_menu(app, false);
-            }
-        } else if is_hotkey_up {
-            IS_JOYSTICK_MODE.store(false, Ordering::SeqCst);
-            unsafe { set_joystick_mode(false); }
-            if let Some(app) = APP_HANDLE.get() {
-                hide_radial_menu(app, true);
-            }
-        } else if let Some(app) = APP_HANDLE.get() {
+        if let Some(app) = APP_HANDLE.get() {
             let payload = match event_type {
                 "joystickmove" => json!({ "type": "joystickmove", "dx": dx, "dy": dy }),
                 "mousedown" | "mouseup" => json!({ "type": event_type, "button": button }),
@@ -100,18 +120,6 @@ extern "C" fn on_c_joystick_event(
                 _ => return,
             };
             dispatch_joystick_event(app, payload);
-        }
-        return;
-    }
-
-    if is_hotkey_down {
-        JOYSTICK_EVENT_DISPATCH_LOGGED.store(false, Ordering::SeqCst);
-        JOYSTICK_EVENT_DISPATCH_ERROR_LOGGED.store(false, Ordering::SeqCst);
-        IS_JOYSTICK_MODE.store(true, Ordering::SeqCst);
-        unsafe { set_joystick_mode(true); }
-        if let Some(app) = APP_HANDLE.get() {
-            let session_id = JOYSTICK_SESSION_ID.fetch_add(1, Ordering::SeqCst) + 1;
-            show_radial_menu(app, session_id);
         }
     }
 }
