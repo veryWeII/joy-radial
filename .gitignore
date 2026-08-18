@@ -1,0 +1,40 @@
+# Logs & Diagnostics
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+communication_log.txt
+flicker-debug.log
+
+# Build Outputs & Package Cache
+node_modules
+dist
+dist-electron
+dist-ssr
+release
+*.local
+
+# Tauri & Rust Targets
+target/
+src-tauri/target/
+/.cargo/
+/.rtk/
+/src-tauri/.rtk/
+/src-tauri/.cargo/
+/src-tauri/gen/schemas/
+
+# Temporary Test Dirs
+.tmp*
+.tmp-edge-skin-qa/
+.tmp-edge-skin-qa-*/
+
+# Editor & OS files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.sln
+*.user
+Thumbs.db

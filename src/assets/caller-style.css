@@ -1,0 +1,20 @@
+/* 这是一个干净的起点，用于轮盘的样式 */
+html, body, #app {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: transparent; /* 确保背景透明 */
+    overflow: hidden;
+    -webkit-user-select: none;
+    user-select: none;
+    font-family: sans-serif;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    cursor: none !important;
+}
+
+* {
+    cursor: none !important;
+}

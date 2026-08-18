@@ -1,0 +1,80 @@
+// electron-builder.json5 (最终打包配置版)
+{
+  "$schema": "https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json",
+  "appId": "com.yourname.radialjoystickhelper", // <-- 建议修改
+  "asar": true,
+  "productName": "摇杆轮盘助手", // <-- 修改为应用名
+
+  "directories": {
+    "output": "release/${version}"
+  },
+
+  "files": [
+    "dist",
+    "dist-electron",
+    "user-config.json",
+    "theme-config.json",
+    "app-settings.json"
+  ],
+
+  "extraFiles": [
+    {
+      "from": "native-win32/start-native-low-resource.cmd",
+      "to": "Start Native Low Resource.cmd"
+    }
+  ],
+
+  // --- 核心修正：确保原生模块被打包 ---
+  "extraResources": [
+    {
+      "from": "electron/build/Release/",
+      "to": "app/electron/build/Release/", // 将.node文件复制到打包后app目录下的相应位置
+      "filter": [
+        "**/*.node"
+      ]
+    },
+    {
+      "from": "native-win32/build/Release/RadialNative.exe",
+      "to": "native-win32/RadialNative.exe"
+    },
+    {
+      "from": "user-config.json",
+      "to": "native-win32/config/user-config.json"
+    },
+    {
+      "from": "theme-config.json",
+      "to": "native-win32/config/theme-config.json"
+    },
+    {
+      "from": "app-settings.json",
+      "to": "native-win32/config/app-settings.json"
+    }
+  ],
+
+  "mac": {
+    "target": [ "dmg" ],
+    "artifactName": "${productName}-Mac-${version}-Installer.${ext}"
+  },
+  "win": {
+    // "icon": "public/icon.ico", // <-- 建议在public文件夹下放一个图标文件
+    "publisherName": null,
+    "signAndEditExecutable": false,
+    "target": [
+      {
+        "target": "nsis",
+        "arch": [ "x64" ]
+      }
+    ],
+    "artifactName": "${productName}-Windows-${version}-Setup.${ext}"
+  },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "allowToChangeInstallationDirectory": true,
+    "deleteAppDataOnUninstall": false
+  },
+  "linux": {
+    "target": [ "AppImage" ],
+    "artifactName": "${productName}-Linux-${version}.${ext}"
+  }
+}

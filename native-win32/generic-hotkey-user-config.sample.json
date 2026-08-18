@@ -1,0 +1,57 @@
+{
+  "wheels": [
+    {
+      "name": "Target App",
+      "segments": [
+        {
+          "label": "Primary",
+          "items": [
+            { "name": "Primary shortcut", "icon": "1", "type": "COMMAND", "shortcut": [49] }
+          ]
+        },
+        {
+          "label": "Secondary",
+          "items": [
+            { "name": "Secondary shortcut", "icon": "2", "type": "COMMAND", "shortcut": [50] }
+          ]
+        },
+        {
+          "label": "Paste Text",
+          "items": [
+            { "name": "Paste saved text", "icon": "T", "type": "PASTE_TEXT", "text": "sample text" }
+          ]
+        },
+        {
+          "label": "Open Path",
+          "items": [
+            { "name": "Open application or file", "icon": "P", "type": "OPEN_PATH", "path": "C:\\Windows\\System32\\notepad.exe" }
+          ]
+        },
+        {
+          "label": "Open URL",
+          "items": [
+            { "name": "Open local docs", "icon": "U", "type": "OPEN_URL", "url": "https://example.com" }
+          ]
+        },
+        {
+          "label": "Activate",
+          "items": [
+            { "name": "Activate or launch", "icon": "A", "type": "ACTIVATE_OR_LAUNCH", "processName": "notepad.exe", "path": "C:\\Windows\\System32\\notepad.exe" }
+          ]
+        },
+        {
+          "label": "Modifier",
+          "items": [
+            { "name": "Ctrl+S", "icon": "S", "type": "COMMAND", "shortcut": [17, 83] }
+          ]
+        },
+        {
+          "label": "Escape",
+          "items": [
+            { "name": "Escape", "icon": "Esc", "type": "COMMAND", "shortcut": [27] }
+          ]
+        }
+      ]
+    }
+  ]
+}

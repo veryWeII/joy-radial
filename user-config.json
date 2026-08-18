@@ -1,0 +1,84 @@
+{
+  "wheels": [
+    {
+      "name": "快速启动",
+      "themeId": "midnight",
+      "segments": [
+        {
+          "label": "聊天工具",
+          "items": [
+            { "name": "QQ", "icon": "🐧", "type": "ACTIVATE_OR_LAUNCH", "processName": "QQ.exe", "path": "C:\\Program Files\\Tencent\\QQ\\Bin\\QQ.exe", "shortcut": [17, 18, 88] },
+            { "name": "微信", "icon": "💬", "type": "ACTIVATE_OR_LAUNCH", "processName": "WeChat.exe", "path": "C:\\Program Files (x86)\\Tencent\\WeChat\\WeChat.exe", "shortcut": [17, 18, 87] }
+          ]
+        },
+        {
+          "label": "浏览器",
+          "items": [
+            { "name": "Edge", "icon": "🌐", "type": "OPEN_URL", "url": "https://www.bing.com" },
+            { "name": "Chrome", "icon": "🌐", "type": "OPEN_URL", "url": "https://www.google.com" }
+          ]
+        },
+        { "label": "代码", "items": [{ "name": "VS Code", "icon": "👨‍💻", "type": "ACTIVATE_OR_LAUNCH", "processName": "Code.exe", "path": "C:\\Users\\YourUser\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe" }] },
+        { "label": "文件", "items": [{ "name": "资源管理器", "icon": "📁", "type": "OPEN_PATH", "path": "explorer.exe" }] },
+        { "label": "空", "items": [] },
+        { "label": "空", "items": [] },
+        { "label": "空", "items": [] },
+        { "label": "空", "items": [] }
+      ]
+    },
+    {
+      "name": "常用短语",
+      "themeId": "forest",
+      "segments": [
+        {
+          "label": "问候",
+          "items": [
+            { "name": "你好", "icon": "👋", "type": "PASTE_TEXT", "text": "你好，很高兴认识你！" },
+            { "name": "谢谢", "icon": "🙏", "type": "PASTE_TEXT", "text": "非常感谢你的帮助！" }
+          ]
+        },
+        { "label": "邮箱", "items": [{ "name": "个人邮箱", "icon": "📧", "type": "PASTE_TEXT", "text": "example@email.com" }] },
+        {
+          "label": "npm 命令",
+          "items": [
+            { "name": "dev", "icon": "▶️", "type": "PASTE_TEXT", "text": "npm run dev" },
+            { "name": "start", "icon": "🚀", "type": "PASTE_TEXT", "text": "npm start" },
+            { "name": "build", "icon": "🏗️", "type": "PASTE_TEXT", "text": "npm run build" },
+            { "name": "test", "icon": "✅", "type": "PASTE_TEXT", "text": "npm test" },
+            { "name": "install", "icon": "📦", "type": "PASTE_TEXT", "text": "npm install" },
+            { "name": "ci", "icon": "🔒", "type": "PASTE_TEXT", "text": "npm ci" }
+          ]
+        },
+        {
+          "label": "Agent 提示",
+          "items": [
+            { "name": "代码审查", "icon": "🔍", "type": "PASTE_TEXT", "text": "请先阅读相关代码，按严重程度列出问题，给出文件和行号，不要直接修改。" },
+            { "name": "修复验证", "icon": "🛠️", "type": "PASTE_TEXT", "text": "请修复这个问题，并运行相关测试或类型检查，最后说明改动和验证结果。" },
+            { "name": "先出计划", "icon": "🧭", "type": "PASTE_TEXT", "text": "请先制定实现计划，列出风险和验证方式，确认后再动手。" },
+            { "name": "分析报错", "icon": "📌", "type": "PASTE_TEXT", "text": "请分析这个报错的根因，定位到具体文件或函数，并给出最小修复方案。" },
+            { "name": "重构代码", "icon": "♻️", "type": "PASTE_TEXT", "text": "请在保持行为不变的前提下重构这段代码，减少重复并补充必要测试。" }
+          ]
+        },
+        { "label": "空", "items": [] },
+        { "label": "空", "items": [] },
+        { "label": "空", "items": [] },
+        { "label": "空", "items": [] }
+      ]
+    },
+    {
+      "name": "剪切板",
+      "kind": "clipboard",
+      "themeId": "ocean",
+      "segments": [
+        { "label": "槽位 1", "items": [] },
+        { "label": "槽位 2", "items": [] },
+        { "label": "槽位 3", "items": [] },
+        { "label": "槽位 4", "items": [] },
+        { "label": "槽位 5", "items": [] },
+        { "label": "槽位 6", "items": [] },
+        { "label": "槽位 7", "items": [] },
+        { "label": "槽位 8", "items": [] }
+      ]
+    }
+  ]
+}

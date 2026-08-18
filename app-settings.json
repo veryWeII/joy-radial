@@ -1,0 +1,11 @@
+{
+  "launchAtLogin": false,
+  "startMinimized": false,
+  "closeToTray": true,
+  "runAsAdmin": false,
+  "radialBackend": "vue",
+  "performanceMode": "balanced",
+  "enableDebugLog": false,
+  "wheelScale": 1,
+  "activeSegmentGrowthScale": 1
+}
