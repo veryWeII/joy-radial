@@ -25,7 +25,7 @@
         "title": "JoyRadial Menu",
         "width": 800,
         "height": 800,
-        "resizable": false,
+        "resizable": true,
         "transparent": true,
         "decorations": false,
         "alwaysOnTop": true,

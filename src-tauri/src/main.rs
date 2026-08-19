@@ -436,6 +436,39 @@ fn main() {
                 "INFO",
                 "Tauri setup completed; Rust input hook enabled for Vue radial menu",
             );
+
+            // 预对齐隐藏的 radial_menu 窗口尺寸与位置
+            if let Some(radial_win) = app.get_webview_window("radial_menu") {
+                let monitor = native_hook::active_monitor_rect();
+                let width = (monitor.right - monitor.left).max(1);
+                let height = (monitor.bottom - monitor.top).max(1);
+                let _ = radial_win.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
+                    monitor.left,
+                    monitor.top,
+                )));
+                let _ = radial_win.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
+                    width as u32,
+                    height as u32,
+                )));
+
+                #[cfg(target_os = "windows")]
+                if let Ok(raw_hwnd) = radial_win.hwnd() {
+                    use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE};
+                    let hwnd = HWND(raw_hwnd.0 as _);
+                    unsafe {
+                        let _ = SetWindowPos(
+                            hwnd,
+                            HWND_TOPMOST,
+                            monitor.left,
+                            monitor.top,
+                            width,
+                            height,
+                            SWP_NOACTIVATE,
+                        );
+                    }
+                }
+            }
+
             native_hook::start_global_hook(app.handle().clone());
             let toggle = MenuItem::with_id(app, "toggle", "显示控制台", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;

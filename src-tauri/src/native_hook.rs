@@ -3,17 +3,19 @@ use serde_json::{json, Value};
 use std::ffi::CStr;
 use std::os::raw::c_char;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, SetWindowPos, HWND_TOPMOST, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+    GetSystemMetrics, SetWindowPos, ShowWindow, HWND_TOPMOST, SM_CXVIRTUALSCREEN,
+    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE,
+    SW_HIDE,
 };
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
+static LAST_MONITOR: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
 static IS_JOYSTICK_MODE: AtomicBool = AtomicBool::new(false);
 static JOYSTICK_SESSION_ID: AtomicU64 = AtomicU64::new(0);
 static JOYSTICK_EVENT_DISPATCH_LOGGED: AtomicBool = AtomicBool::new(false);
@@ -138,7 +140,7 @@ extern "C" fn on_c_joystick_event(
     }
 }
 
-fn active_monitor_rect() -> RECT {
+pub fn active_monitor_rect() -> RECT {
     unsafe {
         let mut cursor = POINT { x: 0, y: 0 };
         let cursor_ok = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut cursor).is_ok();
@@ -172,39 +174,55 @@ fn active_monitor_rect() -> RECT {
 
 fn show_radial_menu(app: &AppHandle, session_id: u64) {
     let monitor = active_monitor_rect();
-    let width = monitor.right - monitor.left;
-    let height = monitor.bottom - monitor.top;
+    let width = (monitor.right - monitor.left).max(1);
+    let height = (monitor.bottom - monitor.top).max(1);
+    let current_rect = (monitor.left, monitor.top, width, height);
 
     if let Some(window) = app.get_webview_window("radial_menu") {
-        let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
-            monitor.left,
-            monitor.top,
-        )));
-        let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
-            width.max(1) as u32,
-            height.max(1) as u32,
-        )));
-        let _ = window.set_always_on_top(true);
-        let _ = window.show();
-        if let Ok(raw_hwnd) = window.hwnd() {
-            let hwnd = HWND(raw_hwnd.0 as _);
-            unsafe {
-                let _ = SetWindowPos(
-                    hwnd,
-                    HWND_TOPMOST,
-                    monitor.left,
-                    monitor.top,
-                    width.max(1),
-                    height.max(1),
-                    SWP_SHOWWINDOW | SWP_NOACTIVATE,
-                );
+        let monitor_changed = {
+            let mut last = LAST_MONITOR.lock().unwrap();
+            if *last != Some(current_rect) {
+                *last = Some(current_rect);
+                true
+            } else {
+                false
+            }
+        };
+
+        if monitor_changed {
+            let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
+                monitor.left,
+                monitor.top,
+            )));
+            let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
+                width as u32,
+                height as u32,
+            )));
+
+            #[cfg(target_os = "windows")]
+            if let Ok(raw_hwnd) = window.hwnd() {
+                let hwnd = HWND(raw_hwnd.0 as _);
+                unsafe {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND_TOPMOST,
+                        monitor.left,
+                        monitor.top,
+                        width,
+                        height,
+                        SWP_NOACTIVATE,
+                    );
+                }
             }
         }
+
+        let _ = window.show();
+
         // 关键竞态防御：校验 session_id 与摇杆模式
         if !IS_JOYSTICK_MODE.load(Ordering::SeqCst)
             || JOYSTICK_SESSION_ID.load(Ordering::SeqCst) != session_id
         {
-            let _ = window.hide();
+            hide_radial_menu(app, false);
             return;
         }
 
@@ -216,6 +234,13 @@ fn show_radial_menu(app: &AppHandle, session_id: u64) {
 fn hide_radial_menu(app: &AppHandle, trigger_action: bool) {
     JOYSTICK_SESSION_ID.fetch_add(1, Ordering::SeqCst);
     if let Some(window) = app.get_webview_window("radial_menu") {
+        #[cfg(target_os = "windows")]
+        if let Ok(raw_hwnd) = window.hwnd() {
+            let hwnd = HWND(raw_hwnd.0 as _);
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+        }
         let _ = window.hide();
     }
     if trigger_action {
