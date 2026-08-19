@@ -32,9 +32,22 @@ type LogCallback = extern "C" fn(level_ptr: *const c_char, msg_ptr: *const c_cha
 extern "C" {
     fn set_trigger_vk(vk: u32);
     fn set_joystick_mode(enable: bool);
+    fn set_joystick_fps(fps: i32);
     fn start_native_hook(event_cb: JoystickEventCallback, log_cb: LogCallback);
     #[allow(dead_code)]
     fn stop_native_hook();
+}
+
+pub fn apply_performance_mode(mode: &str) {
+    let fps = match mode.to_lowercase().as_str() {
+        "quality" | "high" | "144" | "extreme" => 144,
+        "performance" | "low" | "powersave" | "power-saving" | "60" => 60,
+        _ => 120, // "balanced", "medium", default
+    };
+    unsafe {
+        set_joystick_fps(fps);
+    }
+    append_log("INFO", &format!("Applied joystick performance mode: {mode} ({fps}Hz)"));
 }
 
 extern "C" fn on_c_log(level_ptr: *const c_char, msg_ptr: *const c_char) {
@@ -83,6 +96,7 @@ extern "C" fn on_c_joystick_event(
         IS_JOYSTICK_MODE.store(false, Ordering::SeqCst);
         unsafe { set_joystick_mode(false); }
         if let Some(app) = APP_HANDLE.get() {
+            let _ = app.emit("joystick-reset", ());
             hide_radial_menu(app, false);
         }
         return;
@@ -212,6 +226,14 @@ fn hide_radial_menu(app: &AppHandle, trigger_action: bool) {
 
 pub fn start_global_hook(app: AppHandle) {
     let _ = APP_HANDLE.set(app);
+    let full_config = crate::config::get_full_app_config();
+    let initial_perf = full_config
+        .get("appSettings")
+        .and_then(|s| s.get("performanceMode"))
+        .and_then(|m| m.as_str())
+        .unwrap_or("balanced");
+    apply_performance_mode(initial_perf);
+
     unsafe {
         set_trigger_vk(HOTKEY_VK);
         start_native_hook(on_c_joystick_event, on_c_log);

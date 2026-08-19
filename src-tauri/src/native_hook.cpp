@@ -2,9 +2,11 @@
 #include <windows.h>
 #include <atomic>
 #include <thread>
+#include <chrono>
 #include <iostream>
 #include <cstdio>
 #include <string>
+
 typedef void (*JoystickEventCallback)(const char* type, int vkCode, int dx, int dy, int button);
 typedef void (*LogCallback)(const char* level, const char* msg);
 
@@ -12,6 +14,16 @@ static std::atomic<bool> g_isJoystickMode{false};
 static std::atomic<bool> g_triggerDown{false};
 static std::atomic<bool> g_cursorLocked{false};
 static std::atomic<unsigned int> g_triggerVk{192}; // VK_OEM_3 (` / ~)
+static std::atomic<bool> g_suppressNextTriggerUp{false};
+static std::atomic<int> g_fps{120};
+static std::atomic<long long> g_throttleIntervalUs{8333}; // 120Hz 默认
+static std::atomic<bool> g_watchdogRunning{false};
+static std::thread g_watchdogThread;
+
+static std::chrono::steady_clock::time_point g_lastMoveTime;
+static std::atomic<int> g_accumDx{0};
+static std::atomic<int> g_accumDy{0};
+
 static JoystickEventCallback g_eventCb = nullptr;
 static LogCallback g_logCb = nullptr;
 
@@ -23,11 +35,13 @@ static HINSTANCE g_hInstance = NULL;
 static LONG g_lastRawX = 0;
 static LONG g_lastRawY = 0;
 static bool g_hasLastRaw = false;
+
 static void CLog(const char* level, const char* msg) {
     if (g_logCb) {
         g_logCb(level, msg);
     }
 }
+
 static void DispatchJoystickEvent(const char* type, int vkCode, int dx, int dy, int button) {
     if (!g_eventCb) {
         return;
@@ -35,19 +49,25 @@ static void DispatchJoystickEvent(const char* type, int vkCode, int dx, int dy, 
     g_eventCb(type, vkCode, dx, dy, button);
 }
 
-
 static void InternalUnlock() {
     if (g_cursorLocked.exchange(false) || g_isJoystickMode.load()) {
         ClipCursor(NULL); // Windows 标准彻底释放全屏光标限制
         while (ShowCursor(TRUE) < 0); // 确保光标 100% 恢复可见
         g_hasLastRaw = false;
+        g_accumDx.store(0);
+        g_accumDy.store(0);
         CLog("INFO", "C++ InternalUnlock executed. Cursor unclipped & restored");
     }
     g_isJoystickMode.store(false);
     g_triggerDown.store(false);
+    g_accumDx.store(0);
+    g_accumDy.store(0);
 }
 
 static void InternalLock() {
+    g_accumDx.store(0);
+    g_accumDy.store(0);
+    g_lastMoveTime = std::chrono::steady_clock::now();
     g_isJoystickMode.store(true);
     if (!g_cursorLocked.exchange(true)) {
         POINT pt;
@@ -72,6 +92,20 @@ static bool IsModifierDown() {
     return ctrlPressed || shiftPressed || altPressed;
 }
 
+static void WatchdogThreadProc() {
+    while (g_watchdogRunning.load()) {
+        if (g_isJoystickMode.load()) {
+            if ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0) {
+                g_suppressNextTriggerUp.store(true);
+                InternalUnlock();
+                DispatchJoystickEvent("cancel", 0, 0, 0, 0);
+                CLog("WARN", "ESC Watchdog triggered: hardware unlock & cancel dispatched");
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
+
 static LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
     if (nCode == HC_ACTION) {
         KBDLLHOOKSTRUCT* pkbhs = (KBDLLHOOKSTRUCT*)lParam;
@@ -82,6 +116,7 @@ static LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lP
 
         if (vkCode == VK_ESCAPE && keyDown) {
             if (g_isJoystickMode.load() || g_triggerDown.load() || g_cursorLocked.load()) {
+                g_suppressNextTriggerUp.store(true);
                 InternalUnlock();
                 DispatchJoystickEvent("cancel", 0, 0, 0, 0);
                 return 1; // 拦截 ESC，防止打扰前台其他程序，并已彻底脱锁
@@ -93,12 +128,17 @@ static LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lP
             if (keyDown) {
                 bool isFirstDown = !g_triggerDown.exchange(true);
                 if (isFirstDown) {
+                    g_suppressNextTriggerUp.store(false);
                     DispatchJoystickEvent("keydown", (int)vkCode, 0, 0, 0);
                 }
             } else if (keyUp) {
                 g_triggerDown.store(false);
                 InternalUnlock(); // C++ 本地保底立刻释放光标，防止 Rust 延迟
-                DispatchJoystickEvent("keyup", (int)vkCode, 0, 0, 0); // 无条件派发
+                if (g_suppressNextTriggerUp.exchange(false)) {
+                    CLog("INFO", "Trigger keyup suppressed due to ESC cancel");
+                } else {
+                    DispatchJoystickEvent("keyup", (int)vkCode, 0, 0, 0); // 正常派发
+                }
             }
         } else {
             DispatchJoystickEvent(keyDown ? "keydown" : "keyup", (int)vkCode, 0, 0, 0);
@@ -144,42 +184,66 @@ static LRESULT CALLBACK LowLevelMouseProc(int nCode, WPARAM wParam, LPARAM lPara
     return CallNextHookEx(g_mouseHook, nCode, wParam, lParam);
 }
 
-
 static LRESULT CALLBACK RawInputWindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
-
     if (uMsg == WM_INPUT) {
-        UINT dwSize = 0;
-        GetRawInputData((HRAWINPUT)lParam, RID_INPUT, NULL, &dwSize, sizeof(RAWINPUTHEADER));
-        if (dwSize > 0) {
-            LPBYTE lpb = new BYTE[dwSize];
-            if (GetRawInputData((HRAWINPUT)lParam, RID_INPUT, lpb, &dwSize, sizeof(RAWINPUTHEADER)) == dwSize) {
-                RAWINPUT* raw = (RAWINPUT*)lpb;
-                if (raw->header.dwType == RIM_TYPEMOUSE) {
-                    long dx = 0;
-                    long dy = 0;
-                    USHORT flags = raw->data.mouse.usFlags;
+        BYTE stackBuffer[512];
+        UINT dwSize = sizeof(stackBuffer);
+        UINT bytesRead = GetRawInputData((HRAWINPUT)lParam, RID_INPUT, stackBuffer, &dwSize, sizeof(RAWINPUTHEADER));
+        LPBYTE pData = stackBuffer;
+        LPBYTE heapBuffer = nullptr;
 
-                    if (flags & MOUSE_MOVE_ABSOLUTE) {
-                        long currentX = raw->data.mouse.lLastX;
-                        long currentY = raw->data.mouse.lLastY;
-                        if (g_hasLastRaw) {
-                            dx = currentX - g_lastRawX;
-                            dy = currentY - g_lastRawY;
-                        }
-                        g_lastRawX = currentX;
-                        g_lastRawY = currentY;
-                        g_hasLastRaw = true;
-                    } else {
-                        dx = raw->data.mouse.lLastX;
-                        dy = raw->data.mouse.lLastY;
+        if (bytesRead == (UINT)-1 && dwSize > sizeof(stackBuffer)) {
+            heapBuffer = new BYTE[dwSize];
+            bytesRead = GetRawInputData((HRAWINPUT)lParam, RID_INPUT, heapBuffer, &dwSize, sizeof(RAWINPUTHEADER));
+            pData = heapBuffer;
+        }
+
+        if (bytesRead != (UINT)-1 && bytesRead > 0) {
+            RAWINPUT* raw = (RAWINPUT*)pData;
+            if (raw->header.dwType == RIM_TYPEMOUSE) {
+                long dx = 0;
+                long dy = 0;
+                USHORT flags = raw->data.mouse.usFlags;
+
+                if (flags & MOUSE_MOVE_ABSOLUTE) {
+                    long currentX = raw->data.mouse.lLastX;
+                    long currentY = raw->data.mouse.lLastY;
+                    if (g_hasLastRaw) {
+                        dx = currentX - g_lastRawX;
+                        dy = currentY - g_lastRawY;
                     }
+                    g_lastRawX = currentX;
+                    g_lastRawY = currentY;
+                    g_hasLastRaw = true;
+                } else {
+                    dx = raw->data.mouse.lLastX;
+                    dy = raw->data.mouse.lLastY;
+                }
 
-                    if (g_isJoystickMode.load() && (dx != 0 || dy != 0)) {
+                if (g_isJoystickMode.load() && (dx != 0 || dy != 0)) {
+                    long long throttleUs = g_throttleIntervalUs.load();
+                    if (throttleUs <= 0) {
                         DispatchJoystickEvent("joystickmove", 0, (int)dx, (int)dy, 0);
+                    } else {
+                        g_accumDx.fetch_add((int)dx);
+                        g_accumDy.fetch_add((int)dy);
+                        auto now = std::chrono::steady_clock::now();
+                        auto elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(now - g_lastMoveTime).count();
+                        if (elapsedUs >= throttleUs) {
+                            int toSendDx = g_accumDx.exchange(0);
+                            int toSendDy = g_accumDy.exchange(0);
+                            if (toSendDx != 0 || toSendDy != 0) {
+                                DispatchJoystickEvent("joystickmove", 0, toSendDx, toSendDy, 0);
+                            }
+                            g_lastMoveTime = now;
+                        }
                     }
                 }
             }
-            delete[] lpb;
+        }
+
+        if (heapBuffer) {
+            delete[] heapBuffer;
         }
         return 0;
     }
@@ -217,7 +281,6 @@ static void HookThreadProc() {
         CLog("INFO", "C++ RegisterRawInputDevices registered successfully with HWND_MESSAGE");
     }
 
-
     g_keyboardHook = SetWindowsHookEx(WH_KEYBOARD_LL, LowLevelKeyboardProc, g_hInstance, 0);
     g_mouseHook = SetWindowsHookEx(WH_MOUSE_LL, LowLevelMouseProc, g_hInstance, 0);
 
@@ -229,6 +292,7 @@ static void HookThreadProc() {
         DispatchMessage(&msg);
     }
 
+    g_watchdogRunning.store(false);
     InternalUnlock();
     if (g_keyboardHook) UnhookWindowsHookEx(g_keyboardHook);
     if (g_mouseHook) UnhookWindowsHookEx(g_mouseHook);
@@ -256,6 +320,20 @@ __declspec(dllexport) void set_joystick_mode(bool enable) {
     }
 }
 
+__declspec(dllexport) void set_joystick_fps(int fps) {
+    g_fps.store(fps);
+    if (fps >= 144 || fps <= 0) {
+        g_throttleIntervalUs.store(0); // 144Hz 直通无节流
+    } else if (fps >= 120) {
+        g_throttleIntervalUs.store(8333); // 120Hz (~8.33ms)
+    } else {
+        g_throttleIntervalUs.store(16666); // 60Hz (~16.66ms)
+    }
+    char buf[128];
+    snprintf(buf, sizeof(buf), "C++ joystick FPS set to %d (interval: %lld us)", fps, g_throttleIntervalUs.load());
+    CLog("INFO", buf);
+}
+
 __declspec(dllexport) void lock_mouse_cursor(int left, int top, int right, int bottom, int center_x, int center_y) {
     (void)left; (void)top; (void)right; (void)bottom; (void)center_x; (void)center_y;
 }
@@ -267,15 +345,27 @@ __declspec(dllexport) void unlock_mouse_cursor() {
 __declspec(dllexport) void start_native_hook(JoystickEventCallback event_cb, LogCallback log_cb) {
     g_eventCb = event_cb;
     g_logCb = log_cb;
+    if (g_watchdogRunning.load()) {
+        g_watchdogRunning.store(false);
+        if (g_watchdogThread.joinable()) {
+            g_watchdogThread.join();
+        }
+    }
+    g_watchdogRunning.store(true);
+    g_watchdogThread = std::thread(WatchdogThreadProc);
     if (!g_hookThread.joinable()) {
         g_hookThread = std::thread(HookThreadProc);
     }
 }
 
 __declspec(dllexport) void stop_native_hook() {
+    g_watchdogRunning.store(false);
     InternalUnlock();
     if (g_messageWindow) {
         PostMessage(g_messageWindow, WM_QUIT, 0, 0);
+    }
+    if (g_watchdogThread.joinable()) {
+        g_watchdogThread.join();
     }
     if (g_hookThread.joinable()) {
         g_hookThread.join();

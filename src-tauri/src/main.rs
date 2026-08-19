@@ -140,8 +140,14 @@ async fn save_config(
     }
 
     if let Some(settings_part) = config.get("appSettings") {
+        if let Some(perf_mode) = settings_part.get("performanceMode").and_then(|v| v.as_str()) {
+            native_hook::apply_performance_mode(perf_mode);
+        }
         let _ = write_json_file(&app_settings_path, settings_part);
     } else if let Some(settings_part) = config.get("settings") {
+        if let Some(perf_mode) = settings_part.get("performanceMode").and_then(|v| v.as_str()) {
+            native_hook::apply_performance_mode(perf_mode);
+        }
         let _ = write_json_file(&app_settings_path, settings_part);
     }
 
@@ -159,6 +165,11 @@ async fn save_config(
 
 #[tauri::command]
 async fn preview_config(app: AppHandle, config: Value) -> Result<(), String> {
+    if let Some(settings_part) = config.get("appSettings").or_else(|| config.get("settings")) {
+        if let Some(perf_mode) = settings_part.get("performanceMode").and_then(|v| v.as_str()) {
+            native_hook::apply_performance_mode(perf_mode);
+        }
+    }
     let _ = app.emit(
         "config-updated",
         json!({
@@ -205,10 +216,7 @@ async fn restart_as_admin(app: AppHandle) -> Result<Value, String> {
 }
 
 #[tauri::command]
-async fn selection_changed(app: AppHandle, action: Option<Value>) -> Result<(), String> {
-    if let Some(act) = &action {
-        let _ = app.emit("selection-changed", act);
-    }
+async fn selection_changed(_app: AppHandle, action: Option<Value>) -> Result<(), String> {
     action_executor::store_selected_action(action);
     Ok(())
 }
