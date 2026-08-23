@@ -1668,8 +1668,17 @@ onMounted(() => {
         }
     });
 
-    window.electronAPI.onReset(() => {
+    window.electronAPI.onReset((payload) => {
         cancelActiveDrag('joystick-reset');
+        if (payload?.quickCycle) {
+            // 快速双击/连击：平滑切换到下一个轮盘！
+            cycleWheel(1);
+        } else {
+            // 普通呼出默认切回轮盘 0
+            if (store.currentWheelIndex !== 0) {
+                switchWheel(0);
+            }
+        }
         resetInput();
     });
 

@@ -14,29 +14,27 @@
           type="button"
           @click="switchWheel(index)"
         >
-          <CircleDot :size="16" />
+          <CircleDot :size="15" />
           <span>{{ wheel.name }}</span>
         </button>
       </div>
 
       <div class="toolbar-actions">
-        <button class="icon-button icon-only" type="button" title="添加轮盘" @click="handleAddWheel">
-          <Plus :size="18" />
-          <span class="button-symbol">+</span>
+        <button class="icon-button" type="button" title="添加轮盘" @click="handleAddWheel">
+          <Plus :size="17" />
         </button>
         <button
-          class="icon-button icon-only danger"
+          class="icon-button btn-danger-outline"
           type="button"
-          title="删除当前轮盘"
+          :title="wheels.length <= 1 ? '至少保留一个轮盘，无法删除' : '删除当前轮盘'"
           :disabled="wheels.length <= 1"
           @click="handleDeleteCurrentWheel"
         >
-          <Trash2 :size="18" />
-          <span class="button-symbol">×</span>
+          <Trash2 :size="17" />
         </button>
         <button class="primary-button" type="button" @click="handleSave">
-          <Save :size="17" />
-          <span>保存</span>
+          <Save :size="16" />
+          <span>保存设置</span>
         </button>
         <span v-if="saveStatus" class="save-status" :class="{ success: isSuccess, error: !isSuccess }">
           {{ saveStatus }}
@@ -45,10 +43,11 @@
     </header>
 
     <main class="editor-grid">
+      <!-- 左栏：扇区与主题 -->
       <section class="panel sector-panel" aria-label="扇区">
         <div class="panel-heading">
           <div>
-            <h2>扇区</h2>
+            <h2>扇区列表</h2>
             <p>{{ currentWheel?.name || '未命名轮盘' }}</p>
           </div>
           <input
@@ -57,6 +56,7 @@
             :value="currentWheel.name"
             aria-label="轮盘名称"
             @input="handleUpdateWheelName"
+            placeholder="轮盘名称"
           />
         </div>
 
@@ -82,7 +82,7 @@
             @click="selectSegment(index)"
           >
             <span class="sector-index">{{ index + 1 }}</span>
-            <span class="sector-name">{{ segment.label || '未命名扇区' }}</span>
+            <span class="sector-name">{{ segment.label || `扇区 ${index + 1}` }}</span>
             <span class="count-badge">{{ segment.items.length }}</span>
           </button>
         </div>
@@ -100,10 +100,11 @@
         </div>
       </section>
 
+      <!-- 中栏：动作列表 -->
       <section class="panel actions-panel" aria-label="动作">
         <div class="panel-heading compact">
           <div>
-            <h2>动作</h2>
+            <h2>动作列表</h2>
             <p>{{ selectedSegment?.label || '请选择扇区' }}</p>
           </div>
           <button
@@ -112,20 +113,34 @@
             :disabled="store.selectedSegmentIndex === -1"
             @click="handleAddAction"
           >
-            <Plus :size="16" />
-            <span>添加</span>
-          </button>
-        </div>
-
-        <div v-if="store.selectedSegmentIndex === -1" class="empty-state">选择一个扇区</div>
-
-        <div v-else-if="selectedActions.length === 0" class="empty-state">
-          <button class="primary-button" type="button" @click="handleAddAction">
-            <Plus :size="17" />
+            <Plus :size="15" />
             <span>添加动作</span>
           </button>
         </div>
 
+        <!-- 空态 1：未选择扇区 -->
+        <div v-if="store.selectedSegmentIndex === -1" class="empty-state modern-empty-state">
+          <div class="empty-icon-box">
+            <Compass :size="30" class="empty-icon" />
+          </div>
+          <h3 class="empty-title">选择一个扇区开始配置</h3>
+          <p class="empty-desc">从左侧 1~8 号扇区列表中选择一个方向，即可查看和编辑对应绑定的动作列表。</p>
+        </div>
+
+        <!-- 空态 2：已选扇区但无动作 -->
+        <div v-else-if="selectedActions.length === 0" class="empty-state modern-empty-state">
+          <div class="empty-icon-box empty-icon-dashed">
+            <Layers :size="30" class="empty-icon" />
+          </div>
+          <h3 class="empty-title">当前扇区暂无动作</h3>
+          <p class="empty-desc">为该扇区添加应用启动、全局快捷键、网页跳转或剪贴板文本粘贴动作。</p>
+          <button class="primary-button add-first-btn" type="button" @click="handleAddAction">
+            <Plus :size="15" />
+            <span>添加首个动作</span>
+          </button>
+        </div>
+
+        <!-- 动作列表 -->
         <div v-else class="action-list">
           <button
             v-for="(action, index) in selectedActions"
@@ -148,7 +163,7 @@
                 :disabled="index === 0"
                 @click.stop="moveAction(index, 'up')"
               >
-                <ArrowUp :size="15" />
+                <ArrowUp :size="14" />
                 <span class="button-symbol">↑</span>
               </button>
               <button
@@ -158,11 +173,11 @@
                 :disabled="index === selectedActions.length - 1"
                 @click.stop="moveAction(index, 'down')"
               >
-                <ArrowDown :size="15" />
+                <ArrowDown :size="14" />
                 <span class="button-symbol">↓</span>
               </button>
               <button class="tool-button icon-only danger" type="button" title="删除" @click.stop="handleDeleteAction(index)">
-                <Trash2 :size="15" />
+                <Trash2 :size="14" />
                 <span class="button-symbol">×</span>
               </button>
             </span>
@@ -170,71 +185,71 @@
         </div>
       </section>
 
+      <!-- 右栏：动作与扇区详情 -->
       <section class="panel detail-panel" aria-label="详情">
         <div class="panel-heading compact">
           <div>
-            <h2>详情</h2>
+            <h2>详细配置</h2>
             <p>{{ selectedAction ? actionTypeLabel(selectedAction.type) : '未选择动作' }}</p>
           </div>
         </div>
 
-        <div v-if="store.selectedSegmentIndex !== -1" class="field-group">
-          <label for="segment-label">扇区名称</label>
-          <input id="segment-label" :value="selectedSegment?.label || ''" @input="handleUpdateSegmentLabel" />
+        <div v-if="store.selectedSegmentIndex !== -1" class="field-group segment-name-group">
+          <label for="segment-label">扇区显示名称</label>
+          <input id="segment-label" :value="selectedSegment?.label || ''" @input="handleUpdateSegmentLabel" placeholder="例如：开发工具 / 常用网页" />
         </div>
 
         <div v-if="selectedAction" class="detail-form">
           <div class="field-row two-columns">
             <div class="field-group">
-              <label for="action-name">名称</label>
-              <input id="action-name" v-model="selectedAction.name" />
+              <label for="action-name">动作名称</label>
+              <input id="action-name" v-model="selectedAction.name" placeholder="动作名称" />
             </div>
             <div class="field-group">
-              <label for="action-icon">图标</label>
-              <input id="action-icon" v-model="selectedAction.icon" />
+              <label for="action-icon">图标 Emoji</label>
+              <input id="action-icon" v-model="selectedAction.icon" placeholder="✨" />
             </div>
           </div>
 
           <div class="field-group">
-            <label for="action-type">类型</label>
+            <label for="action-type">动作类型</label>
             <select id="action-type" :value="selectedAction.type" @change="handleTypeChange">
-              <option value="ACTIVATE_OR_LAUNCH">启动或激活</option>
-              <option value="OPEN_URL">打开网址</option>
-              <option value="OPEN_PATH">打开路径</option>
+              <option value="ACTIVATE_OR_LAUNCH">启动或激活程序</option>
+              <option value="OPEN_URL">打开网址 (URL)</option>
+              <option value="OPEN_PATH">打开文件夹或文件路径</option>
               <option value="PASTE_TEXT">粘贴文本</option>
-              <option value="PASTE_IMAGE">粘贴图片</option>
-              <option value="COMMAND">执行快捷键</option>
+              <option value="PASTE_IMAGE">粘贴剪贴板图片</option>
+              <option value="COMMAND">执行快捷键组合</option>
             </select>
           </div>
 
           <div v-if="selectedAction.type === 'OPEN_URL'" class="field-group">
-            <label for="action-url">URL</label>
+            <label for="action-url">目标网址 (URL)</label>
             <input id="action-url" v-model="selectedAction.url" placeholder="https://example.com" />
           </div>
 
           <div v-if="selectedAction.type === 'OPEN_PATH' || selectedAction.type === 'ACTIVATE_OR_LAUNCH'" class="field-group">
-            <label for="action-path">路径</label>
+            <label for="action-path">程序或路径</label>
             <div class="input-with-button">
-              <input id="action-path" v-model="selectedAction.path" />
-              <button class="icon-button icon-only" type="button" title="选择路径" @click="chooseActionPath">
-                <FolderOpen :size="17" />
-                <span class="button-symbol">…</span>
+              <input id="action-path" v-model="selectedAction.path" placeholder="C:\Program Files\..." />
+              <button class="icon-button" type="button" title="浏览路径" @click="chooseActionPath">
+                <FolderOpen :size="16" />
               </button>
             </div>
           </div>
 
           <div v-if="selectedAction.type === 'ACTIVATE_OR_LAUNCH'" class="field-group">
-            <label for="action-process">进程名</label>
-            <input id="action-process" v-model="selectedAction.processName" placeholder="Code.exe" />
+            <label for="action-process">进程名 (可选)</label>
+            <input id="action-process" v-model="selectedAction.processName" placeholder="例如：Code.exe" />
           </div>
 
           <div v-if="selectedAction.type === 'PASTE_TEXT'" class="field-group">
-            <label for="action-text">文本</label>
-            <textarea id="action-text" v-model="selectedAction.text" rows="7" />
+            <label for="action-text">粘贴文本内容</label>
+            <textarea id="action-text" v-model="selectedAction.text" rows="6" placeholder="输入要快速粘贴的常用文本内容..." />
           </div>
 
           <div v-if="selectedAction.type === 'PASTE_IMAGE'" class="field-group">
-            <label>图片</label>
+            <label>图片预览</label>
             <div class="image-preview">
               <img v-if="selectedAction.imageDataUrl" :src="selectedAction.imageDataUrl" alt="剪贴板图片预览" />
               <span v-else>未设置图片</span>
@@ -242,16 +257,15 @@
           </div>
 
           <div v-if="selectedAction.type === 'ACTIVATE_OR_LAUNCH' || selectedAction.type === 'COMMAND'" class="field-group">
-            <label>{{ selectedAction.type === 'ACTIVATE_OR_LAUNCH' ? '已运行时唤起快捷键' : '快捷键' }}</label>
+            <label>{{ selectedAction.type === 'ACTIVATE_OR_LAUNCH' ? '已运行时唤起快捷键' : '触发快捷键' }}</label>
             <div class="shortcut-recorder" :class="{ recording: isRecordingShortcut }">
               <code>{{ displayedShortcut }}</code>
               <button class="secondary-button" type="button" @click="startShortcutRecording">
-                <Keyboard :size="16" />
-                <span>{{ isRecordingShortcut ? '按下组合键' : '录制' }}</span>
+                <Keyboard :size="15" />
+                <span>{{ isRecordingShortcut ? '按下组合键...' : '录制快捷键' }}</span>
               </button>
-              <button class="icon-button icon-only" type="button" title="清空快捷键" @click="clearShortcut">
-                <RotateCcw :size="16" />
-                <span class="button-symbol">↺</span>
+              <button class="icon-button" type="button" title="清空快捷键" @click="clearShortcut">
+                <RotateCcw :size="15" />
               </button>
             </div>
             <input
@@ -266,30 +280,91 @@
 
           <footer class="detail-actions">
             <button class="danger-button" type="button" @click="handleDeleteAction(activeItemIndex)">
-              <Trash2 :size="16" />
+              <Trash2 :size="15" />
               <span>删除动作</span>
             </button>
           </footer>
         </div>
 
-        <div v-else class="empty-state">没有可编辑动作</div>
+        <!-- 空态 3：未选择动作 -->
+        <div v-else class="empty-state modern-empty-state">
+          <div class="empty-icon-box">
+            <MousePointerClick :size="30" class="empty-icon" />
+          </div>
+          <h3 class="empty-title">未选择动作</h3>
+          <p class="empty-desc">从中间动作列表中点击选中一个动作进行编辑，或点击上方“添加动作”创建新动作。</p>
+        </div>
       </section>
     </main>
+
+    <!-- 删除轮盘确认模态弹窗 (Modern Light Modal) -->
+    <Teleport to="body">
+      <Transition name="modal-fade">
+        <div
+          v-if="isDeleteModalOpen"
+          class="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-title"
+          @click.self="closeDeleteModal"
+        >
+          <div class="modal-card">
+            <header class="modal-header">
+              <div class="modal-icon-badge danger">
+                <AlertTriangle :size="20" />
+              </div>
+              <div class="modal-title-group">
+                <h3 id="modal-title" class="modal-title">删除轮盘确认</h3>
+                <p class="modal-subtitle">此操作将移除该轮盘及其所有配置</p>
+              </div>
+              <button class="modal-close-btn" type="button" title="关闭" @click="closeDeleteModal">
+                <X :size="18" />
+              </button>
+            </header>
+
+            <div class="modal-body">
+              <p class="modal-desc">
+                确定要彻底删除轮盘 <strong class="highlight-wheel-name">“{{ currentWheel?.name }}”</strong> 吗？
+              </p>
+              <div class="modal-warning-box">
+                <AlertTriangle :size="16" class="flex-shrink-0" />
+                <p>删除后该轮盘下所有 8 个扇区的动作配置将一并清除，且不可恢复。</p>
+              </div>
+            </div>
+
+            <footer class="modal-footer">
+              <button class="btn-modal-cancel" type="button" @click="closeDeleteModal">
+                取消
+              </button>
+              <button class="btn-modal-confirm-delete" type="button" @click="confirmDeleteCurrentWheel">
+                <Trash2 :size="15" />
+                <span>确认删除</span>
+              </button>
+            </footer>
+          </div>
+        </div>
+      </Transition>
+    </Teleport>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   CircleDot,
+  Compass,
   FolderOpen,
   Keyboard,
+  Layers,
+  MousePointerClick,
   Plus,
   RotateCcw,
   Save,
   Trash2,
+  X,
 } from '@lucide/vue'
 import {
   addSegmentItem,
@@ -318,93 +393,140 @@ let statusTimeout: ReturnType<typeof setTimeout> | null = null
 
 const wheels = computed(() => store.menuConfig?.wheels ?? [])
 const themePresets = computed<ThemePreset[]>(() => store.themeConfig?.themes ?? store.themeConfig?.presets ?? [])
-const currentWheel = computed(() => store.menuConfig?.wheels[store.currentWheelIndex] ?? null)
+
+const currentWheel = computed(() => {
+  if (wheels.value.length === 0) return null
+  const idx = store.currentWheelIndex
+  return wheels.value[idx] ?? wheels.value[0] ?? null
+})
+
 const currentWheelTheme = computed(() => {
-  const themeId = currentWheel.value?.themeId ?? store.themeConfig?.defaultThemeId ?? store.themeConfig?.defaultPresetId
-  return themePresets.value.find((preset) => preset.id === themeId) ?? themePresets.value[0] ?? null
+  const currentThemeId = currentWheel.value?.themeId || store.themeConfig?.defaultThemeId || store.themeConfig?.defaultPresetId
+  return themePresets.value.find((preset) => preset.id === currentThemeId) ?? themePresets.value[0] ?? null
 })
+
 const selectedSegment = computed(() => {
-  if (store.selectedSegmentIndex === -1) return null
-  return currentWheel.value?.segments[store.selectedSegmentIndex] ?? null
+  if (!currentWheel.value || store.selectedSegmentIndex === -1) return null
+  return currentWheel.value.segments[store.selectedSegmentIndex] ?? null
 })
-const selectedActions = computed(() => selectedSegment.value?.items ?? [])
+
+const selectedActions = computed(() => {
+  return selectedSegment.value?.items ?? []
+})
+
 const activeItemIndex = computed(() => {
   if (store.selectedSegmentIndex === -1) return -1
   return store.segmentSelection[store.selectedSegmentIndex] ?? 0
 })
-const selectedAction = computed(() => selectedActions.value[activeItemIndex.value] ?? null)
-const displayedShortcut = computed(() => {
-  if (isRecordingShortcut.value) {
-    return recordingShortcut.value.length > 0 ? formatShortcut(recordingShortcut.value) : '按下组合键'
-  }
-  return formatShortcut(selectedAction.value?.shortcut)
+const selectedAction = computed(() => {
+  if (activeItemIndex.value === -1 || !selectedActions.value[activeItemIndex.value]) return null
+  return selectedActions.value[activeItemIndex.value]
 })
 
-const actionTypeLabels: Record<ActionType, string> = {
-  ACTIVATE_OR_LAUNCH: '启动或激活',
-  OPEN_URL: '打开网址',
-  OPEN_PATH: '打开路径',
-  PASTE_TEXT: '粘贴文本',
-  PASTE_IMAGE: '粘贴图片',
-  COMMAND: '执行快捷键',
-  CLIPBOARD_SAVE_SELECTION: '保存选中文本',
-  CLIPBOARD_SAVE_CLIPBOARD: '保存剪贴板',
-  CLIPBOARD_CLEAR_SLOT: '清空剪贴板槽位',
-}
-
-const shortcutNames: Record<number, string> = {
-  16: 'Shift',
-  17: 'Ctrl',
-  18: 'Alt',
-  91: 'Win',
-  13: 'Enter',
-  27: 'Esc',
-  32: 'Space',
-  46: 'Delete',
-  9: 'Tab',
-}
-
-const actionTypeLabel = (type: ActionType) => actionTypeLabels[type] ?? type
-
-function actionSummary(action: Action) {
-  if (action.type === 'OPEN_URL') return action.url || '未设置 URL'
-  if (action.type === 'OPEN_PATH') return action.path || '未设置路径'
-  if (action.type === 'ACTIVATE_OR_LAUNCH') {
-    const hotkey = action.shortcut && action.shortcut.length > 0 ? `快捷键 ${formatShortcut(action.shortcut)}` : ''
-    return hotkey || action.processName || action.path || '未设置程序'
+const displayedShortcut = computed(() => {
+  const sc = selectedAction.value?.shortcut
+  if (!sc || sc.length === 0) return '未设置快捷键'
+  const keyMap: Record<number, string> = {
+    8: 'Backspace',
+    9: 'Tab',
+    13: 'Enter',
+    16: 'Shift',
+    17: 'Ctrl',
+    18: 'Alt',
+    20: 'CapsLock',
+    27: 'Escape',
+    32: 'Space',
+    37: 'Left',
+    38: 'Up',
+    39: 'Right',
+    40: 'Down',
+    46: 'Delete',
+    91: 'Win',
+    92: 'Win',
+    112: 'F1',
+    113: 'F2',
+    114: 'F3',
+    115: 'F4',
+    116: 'F5',
+    117: 'F6',
+    118: 'F7',
+    119: 'F8',
+    120: 'F9',
+    121: 'F10',
+    122: 'F11',
+    123: 'F12',
   }
-  if (action.type === 'PASTE_TEXT') return action.text ? action.text.slice(0, 28) : '未设置文本'
-  if (action.type === 'PASTE_IMAGE') return action.imageDataUrl ? '已保存图片' : '未设置图片'
-  return formatShortcut(action.shortcut)
+  return sc.map((code) => keyMap[code] || String.fromCharCode(code)).join(' + ')
+})
+
+function actionTypeLabel(type: ActionType): string {
+  const map: Record<ActionType, string> = {
+    ACTIVATE_OR_LAUNCH: '启动或激活',
+    OPEN_URL: '打开网址',
+    OPEN_PATH: '打开路径',
+    PASTE_TEXT: '粘贴文本',
+    PASTE_IMAGE: '粘贴图片',
+    COMMAND: '执行快捷键',
+    CLIPBOARD_SAVE_SELECTION: '保存选中文本',
+    CLIPBOARD_SAVE_CLIPBOARD: '保存剪贴板内容',
+    CLIPBOARD_CLEAR_SLOT: '清空槽位',
+  }
+  return map[type] || type
 }
 
-function formatShortcut(shortcut?: number[]) {
-  if (!shortcut || shortcut.length === 0) return '未设置'
-  return shortcut.map((code) => shortcutNames[code] ?? String.fromCharCode(code)).join(' + ')
-}
-
-function handleUpdateWheelName(event: Event) {
-  updateWheelName((event.target as HTMLInputElement).value)
-}
-
-function handleWheelThemeChange(event: Event) {
-  setWheelTheme(store.currentWheelIndex, (event.target as HTMLSelectElement).value)
-}
-
-function handleUpdateSegmentLabel(event: Event) {
-  if (store.selectedSegmentIndex === -1) return
-  updateSegmentLabel(store.selectedSegmentIndex, (event.target as HTMLInputElement).value)
+function actionSummary(action: Action): string {
+  switch (action.type) {
+    case 'OPEN_URL':
+      return action.url || '未设置网址'
+    case 'OPEN_PATH':
+      return action.path || '未设置路径'
+    case 'ACTIVATE_OR_LAUNCH':
+      return action.path ? (action.path.split(/[\\/]/).pop() ?? action.path) : '未设置程序'
+    case 'PASTE_TEXT':
+      return action.text ? (action.text.length > 20 ? `${action.text.slice(0, 20)}...` : action.text) : '空文本'
+    case 'PASTE_IMAGE':
+      return action.imageDataUrl ? '已设置图片' : '未设置图片'
+    case 'COMMAND':
+      return action.shortcut?.length ? '已设置快捷键' : '未设置快捷键'
+    default:
+      return ''
+  }
 }
 
 function handleAddWheel() {
   addWheel()
 }
 
+// 模态弹窗控制
+const isDeleteModalOpen = ref(false)
+
 function handleDeleteCurrentWheel() {
-  if (!currentWheel.value || wheels.value.length <= 1) return
-  if (confirm(`确定要删除轮盘 "${currentWheel.value.name}" 吗？`)) {
-    deleteWheel(store.currentWheelIndex)
-  }
+  if (wheels.value.length <= 1) return
+  isDeleteModalOpen.value = true
+}
+
+function closeDeleteModal() {
+  isDeleteModalOpen.value = false
+}
+
+function confirmDeleteCurrentWheel() {
+  deleteWheel(store.currentWheelIndex)
+  closeDeleteModal()
+}
+
+function handleUpdateWheelName(e: Event) {
+  const val = (e.target as HTMLInputElement).value
+  updateWheelName(val)
+}
+
+function handleWheelThemeChange(e: Event) {
+  const val = (e.target as HTMLSelectElement).value
+  setWheelTheme(store.currentWheelIndex, val)
+}
+
+function handleUpdateSegmentLabel(e: Event) {
+  const val = (e.target as HTMLInputElement).value
+  updateSegmentLabel(store.selectedSegmentIndex, val)
 }
 
 function handleAddAction() {
@@ -412,128 +534,89 @@ function handleAddAction() {
   addSegmentItem(store.selectedSegmentIndex)
 }
 
-function handleDeleteAction(itemIndex: number) {
-  if (store.selectedSegmentIndex === -1 || itemIndex < 0) return
-  const actionName = selectedActions.value[itemIndex]?.name ?? '此动作'
-  if (confirm(`确定要删除动作 "${actionName}" 吗？`)) {
-    deleteSegmentItem(store.selectedSegmentIndex, itemIndex)
-  }
+function handleDeleteAction(index: number) {
+  if (store.selectedSegmentIndex === -1 || index < 0) return
+  deleteSegmentItem(store.selectedSegmentIndex, index)
 }
 
-function moveAction(itemIndex: number, direction: 'up' | 'down') {
+function selectCurrentSegmentItem(index: number) {
+  selectSegmentItem(store.selectedSegmentIndex, index)
+}
+
+function moveAction(index: number, direction: 'up' | 'down') {
   if (store.selectedSegmentIndex === -1) return
-  moveSegmentItem(store.selectedSegmentIndex, itemIndex, direction)
+  moveSegmentItem(store.selectedSegmentIndex, index, direction)
 }
 
-function selectCurrentSegmentItem(itemIndex: number) {
-  if (store.selectedSegmentIndex === -1) return
-  selectSegmentItem(store.selectedSegmentIndex, itemIndex)
-}
-
-function handleTypeChange(event: Event) {
-  if (store.selectedSegmentIndex === -1 || activeItemIndex.value < 0) return
-
-  const type = (event.target as HTMLSelectElement).value as ActionType
-  const defaults: Partial<Action> = { type }
-  if (type === 'OPEN_URL') defaults.url = selectedAction.value?.url ?? ''
-  if (type === 'OPEN_PATH') defaults.path = selectedAction.value?.path ?? ''
-  if (type === 'ACTIVATE_OR_LAUNCH') {
-    defaults.path = selectedAction.value?.path ?? ''
-    defaults.processName = selectedAction.value?.processName ?? ''
-    defaults.shortcut = selectedAction.value?.shortcut ?? []
-  }
-  if (type === 'PASTE_TEXT') defaults.text = selectedAction.value?.text ?? ''
-  if (type === 'PASTE_IMAGE') defaults.imageDataUrl = selectedAction.value?.imageDataUrl ?? ''
-  if (type === 'COMMAND') defaults.shortcut = selectedAction.value?.shortcut ?? []
-
-  updateSegmentAction(store.selectedSegmentIndex, activeItemIndex.value, defaults)
+function handleTypeChange(e: Event) {
+  const val = (e.target as HTMLSelectElement).value as ActionType
+  if (!selectedAction.value) return
+  updateSegmentAction(store.selectedSegmentIndex, activeItemIndex.value, {
+    ...selectedAction.value,
+    type: val,
+  })
 }
 
 async function chooseActionPath() {
-  if (!selectedAction.value) return
-
-  const mode = selectedAction.value.type === 'OPEN_PATH' ? 'both' : 'file'
-  const path = await window.electronAPI.selectPath(mode)
-  if (path) {
-    selectedAction.value.path = path
+  const path = await window.electronAPI?.selectPath?.('both')
+  if (path && selectedAction.value) {
+    updateSegmentAction(store.selectedSegmentIndex, activeItemIndex.value, {
+      ...selectedAction.value,
+      path,
+    })
   }
 }
 
-async function startShortcutRecording() {
-  recordingShortcut.value = []
+function startShortcutRecording() {
   isRecordingShortcut.value = true
-  await nextTick()
-  shortcutCaptureInput.value?.focus()
-}
-
-const modifierKeyCodes = new Set([16, 17, 18, 91, 93])
-
-function buildShortcutFromEvent(event: KeyboardEvent) {
-  const shortcut: number[] = []
-  if (event.ctrlKey) shortcut.push(17)
-  if (event.altKey) shortcut.push(18)
-  if (event.shiftKey) shortcut.push(16)
-  if (event.metaKey) shortcut.push(91)
-
-  const keyCode = event.keyCode || event.which
-  if (!modifierKeyCodes.has(keyCode)) {
-    shortcut.push(keyCode)
-  }
-
-  if (modifierKeyCodes.has(keyCode) && !shortcut.includes(keyCode)) {
-    shortcut.push(keyCode === 93 ? 91 : keyCode)
-  }
-
-  return [...new Set(shortcut)]
-}
-
-function finishShortcutRecording(shortcut: number[]) {
-  if (!selectedAction.value || shortcut.length === 0) return
-  selectedAction.value.shortcut = shortcut
   recordingShortcut.value = []
+  nextTick(() => {
+    shortcutCaptureInput.value?.focus()
+  })
+}
+
+function handleShortcutKeydown(e: KeyboardEvent) {
+  e.preventDefault()
+  e.stopPropagation()
+  if (!recordingShortcut.value.includes(e.keyCode)) {
+    recordingShortcut.value.push(e.keyCode)
+  }
+}
+
+function handleShortcutKeyup(e: KeyboardEvent) {
+  e.preventDefault()
+  e.stopPropagation()
+  if (recordingShortcut.value.length > 0 && selectedAction.value) {
+    updateSegmentAction(store.selectedSegmentIndex, activeItemIndex.value, {
+      ...selectedAction.value,
+      shortcut: [...recordingShortcut.value],
+    })
+  }
   isRecordingShortcut.value = false
-}
-
-function handleShortcutKeydown(event: KeyboardEvent) {
-  event.preventDefault()
-  event.stopPropagation()
-
-  if (!selectedAction.value) return
-
-  const keyCode = event.keyCode || event.which
-  const shortcut = buildShortcutFromEvent(event)
-  recordingShortcut.value = shortcut
-
-  if (modifierKeyCodes.has(keyCode)) {
-    return
-  }
-
-  finishShortcutRecording(shortcut)
-}
-
-function handleShortcutKeyup(event: KeyboardEvent) {
-  if (!isRecordingShortcut.value || recordingShortcut.value.length === 0) return
-  event.preventDefault()
-  event.stopPropagation()
-
-  const hasOnlyModifiers = recordingShortcut.value.every((code) => modifierKeyCodes.has(code))
-  const anyModifierStillPressed = event.ctrlKey || event.altKey || event.shiftKey || event.metaKey
-  if (hasOnlyModifiers && !anyModifierStillPressed) {
-    finishShortcutRecording([...recordingShortcut.value])
-  }
 }
 
 function clearShortcut() {
   if (!selectedAction.value) return
-  selectedAction.value.shortcut = []
-  recordingShortcut.value = []
-  isRecordingShortcut.value = false
+  updateSegmentAction(store.selectedSegmentIndex, activeItemIndex.value, {
+    ...selectedAction.value,
+    shortcut: [],
+  })
 }
 
 async function handleSave() {
-  const result = await saveConfiguration()
-  isSuccess.value = result.success
-  saveStatus.value = result.message || '未知错误'
+  try {
+    const res = await saveConfiguration()
+    if (res.success) {
+      saveStatus.value = '已成功保存配置！'
+      isSuccess.value = true
+    } else {
+      saveStatus.value = `保存失败：${res.message || '未知错误'}`
+      isSuccess.value = false
+    }
+  } catch (err) {
+    saveStatus.value = `保存失败：${String(err)}`
+    isSuccess.value = false
+  }
 
   if (statusTimeout) clearTimeout(statusTimeout)
   statusTimeout = setTimeout(() => {
@@ -541,25 +624,28 @@ async function handleSave() {
   }, 3000)
 }
 
-const getPreviewSectorPath = (index: number) => {
-  const count = currentWheel.value?.segments.length ?? 0
-  if (count === 0) return ''
-
+function getPreviewSectorPath(index: number) {
   const center = 60
-  const outerRadius = 54
-  const innerRadius = 24
-  const anglePerSegment = 360 / count
-  const gap = 2
-  const startAngle = index * anglePerSegment - 90 + gap
-  const endAngle = (index + 1) * anglePerSegment - 90 - gap
-  const toRad = (angle: number) => (angle * Math.PI) / 180
-  const p1 = { x: center + outerRadius * Math.cos(toRad(startAngle)), y: center + outerRadius * Math.sin(toRad(startAngle)) }
-  const p2 = { x: center + outerRadius * Math.cos(toRad(endAngle)), y: center + outerRadius * Math.sin(toRad(endAngle)) }
-  const p3 = { x: center + innerRadius * Math.cos(toRad(endAngle)), y: center + innerRadius * Math.sin(toRad(endAngle)) }
-  const p4 = { x: center + innerRadius * Math.cos(toRad(startAngle)), y: center + innerRadius * Math.sin(toRad(startAngle)) }
-  const largeArcFlag = anglePerSegment > 180 ? 1 : 0
+  const outerR = 54
+  const innerR = 25
+  const segmentCount = currentWheel.value?.segments.length || 8
+  const anglePerSegment = 360 / segmentCount
+  const gap = 1.5
+  const startDeg = index * anglePerSegment - 90 + gap
+  const endDeg = (index + 1) * anglePerSegment - 90 - gap
 
-  return `M ${p1.x} ${p1.y} A ${outerRadius} ${outerRadius} 0 ${largeArcFlag} 1 ${p2.x} ${p2.y} L ${p3.x} ${p3.y} A ${innerRadius} ${innerRadius} 0 ${largeArcFlag} 0 ${p4.x} ${p4.y} Z`
+  const toRad = (deg: number) => (deg * Math.PI) / 180
+  const x1 = center + outerR * Math.cos(toRad(startDeg))
+  const y1 = center + outerR * Math.sin(toRad(startDeg))
+  const x2 = center + outerR * Math.cos(toRad(endDeg))
+  const y2 = center + outerR * Math.sin(toRad(endDeg))
+  const ix1 = center + innerR * Math.cos(toRad(endDeg))
+  const iy1 = center + innerR * Math.sin(toRad(endDeg))
+  const ix2 = center + innerR * Math.cos(toRad(startDeg))
+  const iy2 = center + innerR * Math.sin(toRad(startDeg))
+
+  const largeArc = endDeg - startDeg > 180 ? 1 : 0
+  return `M ${x1} ${y1} A ${outerR} ${outerR} 0 ${largeArc} 1 ${x2} ${y2} L ${ix1} ${iy1} A ${innerR} ${innerR} 0 ${largeArc} 0 ${ix2} ${iy2} Z`
 }
 </script>
 
@@ -568,58 +654,69 @@ const getPreviewSectorPath = (index: number) => {
   display: grid;
   place-items: center;
   height: 100%;
-  color: #667085;
+  color: var(--text-muted);
 }
 
 .menu-workbench {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 40px);
-  min-height: 620px;
-  color: #1f2937;
+  height: calc(100vh - 100px);
+  min-height: 560px;
+  color: var(--text-main);
+  box-sizing: border-box;
 }
 
+/* 顶部工具栏 */
 .workbench-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 10px 0 16px;
-  border-bottom: 1px solid #d9dee7;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
 }
 
 .wheel-tabs {
-  display: flex;
-  gap: 8px;
-  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  max-width: 60%;
   overflow-x: auto;
-}
-
-.wheel-tab,
-.sector-row,
-.action-row,
-button {
-  font: inherit;
+  user-select: none;
 }
 
 .wheel-tab {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  min-height: 36px;
+  gap: 6px;
+  min-height: 30px;
   padding: 0 12px;
-  border: 1px solid #cfd6e3;
-  border-radius: 8px;
-  background: #ffffff;
-  color: #475467;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.wheel-tab:hover:not(.active) {
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.5);
 }
 
 .wheel-tab.active {
-  border-color: #2563eb;
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: #ffffff;
+  color: var(--primary);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
 .toolbar-actions {
@@ -629,10 +726,11 @@ button {
   flex-shrink: 0;
 }
 
+/* 三栏工作区网格 */
 .editor-grid {
   display: grid;
-  grid-template-columns: minmax(250px, 0.8fr) minmax(360px, 1.15fr) minmax(340px, 1fr);
-  gap: 14px;
+  grid-template-columns: minmax(240px, 0.78fr) minmax(340px, 1.15fr) minmax(320px, 1fr);
+  gap: 16px;
   flex: 1;
   min-height: 0;
   padding-top: 14px;
@@ -641,19 +739,22 @@ button {
 .panel {
   min-width: 0;
   min-height: 0;
-  border: 1px solid #d9dee7;
-  border-radius: 8px;
-  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
   display: flex;
   flex-direction: column;
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
 }
 
 .panel-heading {
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px;
-  border-bottom: 1px solid #edf0f5;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-light);
+  flex-shrink: 0;
 }
 
 .panel-heading.compact {
@@ -662,61 +763,62 @@ button {
 
 .panel-heading h2 {
   margin: 0;
-  font-size: 16px;
-  line-height: 1.2;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-main);
+  line-height: 1.25;
 }
 
 .panel-heading p {
-  margin: 4px 0 0;
-  color: #667085;
+  margin: 2px 0 0;
+  color: var(--text-muted);
   font-size: 12px;
 }
 
 .wheel-name-input {
-  width: 132px;
-  height: 34px;
-  padding: 0 10px;
-  border: 1px solid #cfd6e3;
-  border-radius: 7px;
+  width: 120px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  font-size: 12px;
+}
+
+.wheel-name-input:focus {
+  outline: none;
+  border-color: var(--primary);
 }
 
 .wheel-theme-picker {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 12px 14px;
-  border-bottom: 1px solid #edf0f5;
-}
-
-.wheel-theme-picker.compact-picker {
-  padding-top: 0;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border-light);
+  background: var(--bg-canvas);
+  flex-shrink: 0;
 }
 
 .wheel-theme-picker label {
-  color: #475467;
-  font-size: 12px;
+  color: var(--text-regular);
+  font-size: 11px;
   font-weight: 600;
 }
 
 .theme-select-row {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr);
+  grid-template-columns: 20px minmax(0, 1fr);
   align-items: center;
   gap: 8px;
 }
 
 .theme-swatch {
-  width: 22px;
-  height: 22px;
-  border: 1px solid #cfd6e3;
-  border-radius: 999px;
-  box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.62);
-}
-
-.skin-swatch {
-  background:
-    radial-gradient(circle at 32% 26%, rgba(255, 255, 255, 0.86), transparent 44%),
-    var(--skin-swatch, #cbd5e1);
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.8);
 }
 
 .sector-list,
@@ -725,38 +827,41 @@ button {
   overflow-y: auto;
 }
 
+/* 左侧扇区列表 */
 .sector-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px;
+  padding: 12px 14px;
+  flex: 1;
 }
 
 .sector-row {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
-  min-height: 38px;
-  padding: 0 9px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: transparent;
-  color: #344054;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: #ffffff;
+  color: var(--text-regular);
   cursor: pointer;
   text-align: left;
+  transition: all 0.15s ease;
 }
 
-.sector-row:hover,
-.action-row:hover {
-  background: #f6f8fb;
+.sector-row:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
 }
 
-.sector-row.active,
-.action-row.active {
-  border-color: #2563eb;
-  background: #eff6ff;
-  color: #1d4ed8;
+.sector-row.active {
+  border-color: var(--primary);
+  background: var(--primary-light);
+  color: var(--primary);
+  box-shadow: 0 1px 3px rgba(37, 99, 235, 0.12);
 }
 
 .sector-index {
@@ -765,26 +870,42 @@ button {
   width: 24px;
   height: 24px;
   border-radius: 6px;
-  background: #edf0f5;
-  color: #475467;
+  background: var(--bg-subtle);
+  color: var(--text-muted);
   font-size: 12px;
-}
-
-.sector-name {
-  color: #1f2937;
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.sector-row.active .sector-name {
-  color: #1d4ed8;
   font-weight: 600;
 }
 
 .sector-row.active .sector-index {
-  background: #dbeafe;
-  color: #1d4ed8;
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.sector-name {
+  color: var(--text-main);
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sector-row.active .sector-name {
+  color: var(--primary);
   font-weight: 600;
+}
+
+.count-badge {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
 }
 
 .sector-row.active .count-badge {
@@ -792,60 +913,45 @@ button {
   color: #1d4ed8;
 }
 
-.sector-name,
-.action-main strong,
-.action-main small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.count-badge {
-  min-width: 24px;
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 999px;
-  background: #e5e7eb;
-  color: #475467;
-  font-size: 12px;
-  line-height: 22px;
-  text-align: center;
-}
-
 .mini-preview {
   margin-top: auto;
   padding: 12px;
-  border-top: 1px solid #edf0f5;
+  border-top: 1px solid var(--border-light);
+  background: var(--bg-canvas);
+  flex-shrink: 0;
 }
 
 .mini-preview svg {
   display: block;
-  width: 136px;
+  width: 120px;
   max-width: 100%;
   margin: 0 auto;
 }
 
 .mini-preview path {
-  fill: #e4e7ec;
+  fill: #e2e8f0;
   stroke: #ffffff;
   stroke-width: 2;
+  transition: fill 0.15s ease;
 }
 
 .mini-preview path.active {
-  fill: #2563eb;
+  fill: var(--primary);
 }
 
 .mini-preview circle {
   fill: #ffffff;
-  stroke: #d0d5dd;
+  stroke: #cbd5e1;
   stroke-width: 2;
 }
 
+/* 中栏动作列表 */
 .action-list {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 10px;
+  gap: 8px;
+  padding: 12px 14px;
+  flex: 1;
 }
 
 .action-row {
@@ -853,59 +959,83 @@ button {
   grid-template-columns: 36px minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
-  min-height: 54px;
-  padding: 7px 8px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
-  color: #344054;
+  min-height: 52px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: #ffffff;
+  color: var(--text-regular);
   text-align: left;
   cursor: pointer;
+  transition: all 0.15s ease;
 }
+
+.action-row:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.action-row.active {
+  border-color: var(--primary);
+  background: var(--primary-light);
+  box-shadow: 0 1px 3px rgba(37, 99, 235, 0.1);
+}
+
 .action-icon {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
-  border: 1px solid #e4e7ec;
-  border-radius: 8px;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  font-size: 17px;
+  color: var(--text-main);
+}
+
+.action-row.active .action-icon {
   background: #ffffff;
-  font-size: 18px;
+  border-color: var(--primary-border);
 }
 
 .action-main {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 .action-main strong {
-  color: #1f2937;
-  font-size: 14px;
+  color: var(--text-main);
+  font-size: 13px;
   font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .action-row.active .action-main strong {
-  color: #1d4ed8;
+  color: var(--primary);
 }
 
 .action-main small {
-  color: #667085;
-  font-size: 12px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .action-row.active .action-main small {
-  color: #2563eb;
+  color: var(--primary);
+  opacity: 0.85;
 }
 
-.action-icon {
-  color: #1f2937;
-}
 .row-tools {
   display: flex;
-  gap: 3px;
+  gap: 4px;
   opacity: 0.4;
+  transition: opacity 0.15s ease;
 }
 
 .action-row:hover .row-tools,
@@ -913,19 +1043,70 @@ button {
   opacity: 1;
 }
 
+/* 精美空态占位设计 */
+.modern-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 24px;
+  text-align: center;
+  flex: 1;
+}
+
+.empty-icon-box {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  margin-bottom: 14px;
+}
+
+.empty-icon-dashed {
+  border-style: dashed;
+}
+
+.empty-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.empty-desc {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  max-width: 260px;
+  line-height: 1.5;
+}
+
+.add-first-btn {
+  margin-top: 16px;
+}
+
+/* 右栏详情面板 */
 .detail-panel {
   padding-bottom: 14px;
 }
 
-.detail-form,
-.detail-panel > .field-group {
-  padding: 14px;
+.segment-name-group {
+  padding: 10px 16px;
+  background: var(--bg-canvas);
+  border-bottom: 1px solid var(--border-light);
 }
 
 .detail-form {
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 13px;
+  flex: 1;
 }
 
 .field-row.two-columns {
@@ -937,11 +1118,11 @@ button {
 .field-group {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
 .field-group label {
-  color: #475467;
+  color: var(--text-regular);
   font-size: 12px;
   font-weight: 600;
 }
@@ -951,31 +1132,34 @@ select,
 textarea {
   width: 100%;
   box-sizing: border-box;
-  border: 1px solid #cfd6e3;
-  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
   background: #ffffff;
-  color: #1f2937;
-  font: inherit;
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 13px;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
 
 input,
 select {
-  height: 36px;
+  height: 34px;
   padding: 0 10px;
 }
 
 textarea {
   resize: vertical;
-  min-height: 120px;
-  padding: 9px 10px;
+  min-height: 100px;
+  padding: 8px 10px;
+  line-height: 1.5;
 }
 
 input:focus,
 select:focus,
 textarea:focus {
   outline: none;
-  border-color: #2563eb;
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
 }
 
 .input-with-button,
@@ -990,40 +1174,44 @@ textarea:focus {
 }
 
 .shortcut-recorder {
-  min-height: 40px;
+  min-height: 36px;
 }
 
 .shortcut-recorder code {
   flex: 1;
   min-width: 0;
-  padding: 9px 10px;
-  border: 1px solid #cfd6e3;
-  border-radius: 7px;
-  background: #f9fafb;
-  color: #344054;
-  font-family: Consolas, 'Courier New', monospace;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--text-regular);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .shortcut-recorder.recording code {
-  border-color: #2563eb;
-  background: #eff6ff;
+  border-color: var(--primary);
+  background: var(--primary-light);
+  color: var(--primary);
 }
 
 .image-preview {
   display: grid;
   place-items: center;
-  min-height: 140px;
-  border: 1px solid #cfd6e3;
-  border-radius: 7px;
-  background: #f9fafb;
-  color: #667085;
+  min-height: 120px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  color: var(--text-muted);
+  font-size: 12px;
   overflow: hidden;
 }
 
 .image-preview img {
   display: block;
   max-width: 100%;
-  max-height: 220px;
+  max-height: 200px;
   object-fit: contain;
 }
 
@@ -1035,6 +1223,7 @@ textarea:focus {
   pointer-events: none;
 }
 
+/* 按钮通用体系 */
 .primary-button,
 .secondary-button,
 .danger-button,
@@ -1043,78 +1232,105 @@ textarea:focus {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  border-radius: 7px;
+  gap: 6px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  transition: all 0.15s ease;
 }
 
 .primary-button {
-  min-height: 36px;
-  padding: 0 13px;
-  border: 1px solid #2563eb;
-  background: #2563eb;
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--primary);
+  background: var(--primary);
   color: #ffffff;
-  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(37, 99, 235, 0.2);
+}
+
+.primary-button:hover {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
 }
 
 .primary-button.small {
-  min-height: 32px;
+  min-height: 28px;
   padding: 0 10px;
+  font-size: 12px;
 }
 
 .secondary-button {
-  min-height: 36px;
-  padding: 0 11px;
-  border: 1px solid #cfd6e3;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
   background: #ffffff;
-  color: #344054;
+  color: var(--text-regular);
+}
+
+.secondary-button:hover {
+  background: var(--bg-hover);
+  border-color: var(--text-muted);
+  color: var(--text-main);
 }
 
 .danger-button {
-  min-height: 36px;
-  padding: 0 12px;
-  border: 1px solid #fecaca;
-  background: #fff1f2;
-  color: #b42318;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--danger);
+  background: #ffffff;
+  color: var(--danger);
 }
 
-.icon-button,
-.tool-button {
-  width: 36px;
-  height: 36px;
-  border: 1px solid #cfd6e3;
+.danger-button:hover {
+  background: var(--danger);
+  color: #ffffff;
+}
+
+.icon-button {
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
   background: #ffffff;
-  color: #344054;
+  color: var(--text-regular);
   flex-shrink: 0;
+  padding: 0;
+}
+
+.icon-button:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-light);
 }
 
 .icon-only svg {
-  display: none;
+  display: block;
 }
 
 .button-symbol {
-  display: inline-grid;
-  place-items: center;
-  width: 1em;
-  height: 1em;
-  color: currentColor;
-  font-size: 17px;
-  font-weight: 700;
-  line-height: 1;
+  display: none;
 }
 
 .tool-button {
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border-subtle);
+  background: #ffffff;
+  color: var(--text-muted);
+  padding: 0;
 }
 
-.tool-button .button-symbol {
-  font-size: 15px;
+.tool-button:hover:not(:disabled) {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-light);
 }
 
-.icon-button.danger,
-.tool-button.danger {
-  color: #b42318;
+.tool-button.danger:hover:not(:disabled) {
+  border-color: #fca5a5;
+  color: var(--danger);
+  background: #fef2f2;
 }
 
 button:disabled {
@@ -1122,50 +1338,255 @@ button:disabled {
   opacity: 0.45;
 }
 
+.btn-danger-outline {
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: var(--danger);
+}
+
+.btn-danger-outline:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.btn-danger-outline:disabled {
+  border-color: var(--border-subtle);
+  background: var(--bg-subtle);
+  color: var(--text-subtle);
+}
+
 .save-status {
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 12px;
   font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 4px;
 }
 
 .save-status.success {
-  color: #027a48;
+  color: var(--success);
+  background: var(--success-subtle);
 }
 
 .save-status.error {
-  color: #b42318;
-}
-
-.empty-state {
-  display: grid;
-  place-items: center;
-  min-height: 160px;
-  padding: 18px;
-  color: #667085;
-  text-align: center;
+  color: var(--danger);
+  background: var(--danger-subtle);
 }
 
 .detail-actions {
   display: flex;
   justify-content: flex-end;
-  padding-top: 4px;
-  border-top: 1px solid #edf0f5;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-light);
+  margin-top: 4px;
 }
 
 @media (max-width: 1180px) {
   .menu-workbench {
     height: auto;
   }
-
   .editor-grid {
     grid-template-columns: 1fr;
   }
-
   .panel {
-    min-height: 320px;
+    min-height: 300px;
   }
+}
+
+/* ==================== 删除确认模态弹窗 (Modern Light Modal) ==================== */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(4px);
+  padding: 20px;
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 440px;
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+  color: var(--text-main);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  animation: modalPopIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes modalPopIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px 14px;
+  border-bottom: 1px solid var(--border-light);
+  position: relative;
+}
+
+.modal-icon-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.modal-icon-badge.danger {
+  background: #fee2e2;
+  color: var(--danger);
+  border: 1px solid #fecaca;
+}
+
+.modal-title-group {
+  flex: 1;
+  min-width: 0;
+}
+
+.modal-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-main);
+  line-height: 1.3;
+}
+
+.modal-subtitle {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.modal-close-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  padding: 0;
+}
+
+.modal-close-btn:hover {
+  background: var(--bg-subtle);
+  color: var(--text-main);
+}
+
+.modal-body {
+  padding: 16px 20px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-regular);
+}
+
+.modal-desc {
+  margin: 0 0 12px;
+}
+
+.highlight-wheel-name {
+  color: var(--primary);
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.modal-warning-box {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  font-size: 12px;
+  color: #991b1b;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.modal-warning-box p {
+  margin: 0;
+  line-height: 1.4;
+}
+
+.modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--border-light);
+  background: var(--bg-canvas);
+}
+
+.btn-modal-cancel {
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--text-regular);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-modal-cancel:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+.btn-modal-confirm-delete {
+  min-height: 32px;
+  padding: 0 15px;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-sm);
+  background: var(--danger);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.15s ease;
+  box-shadow: 0 1px 3px rgba(220, 38, 38, 0.25);
+}
+
+.btn-modal-confirm-delete:hover {
+  background: #b91c1c;
+  border-color: #b91c1c;
+}
+
+/* Modal Transition */
+.modal-fade-enter-active,
+.modal-fade-leave-active {
+  transition: opacity 0.2s ease;
+}
+
+.modal-fade-enter-from,
+.modal-fade-leave-to {
+  opacity: 0;
 }
 </style>

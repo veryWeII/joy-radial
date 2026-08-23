@@ -92,7 +92,8 @@ static bool IsModifierDown() {
     bool ctrlPressed = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
     bool shiftPressed = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
     bool altPressed = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
-    return ctrlPressed || shiftPressed || altPressed;
+    bool winPressed = ((GetAsyncKeyState(VK_LWIN) & 0x8000) != 0) || ((GetAsyncKeyState(VK_RWIN) & 0x8000) != 0);
+    return ctrlPressed || shiftPressed || altPressed || winPressed;
 }
 
 static void WatchdogThreadProc() {
@@ -135,7 +136,9 @@ static LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lP
         if (vkCode == triggerVk) {
             bool isCtrlOnly = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 &&
                               (GetAsyncKeyState(VK_SHIFT) & 0x8000) == 0 &&
-                              (GetAsyncKeyState(VK_MENU) & 0x8000) == 0;
+                              (GetAsyncKeyState(VK_MENU) & 0x8000) == 0 &&
+                              (GetAsyncKeyState(VK_LWIN) & 0x8000) == 0 &&
+                              (GetAsyncKeyState(VK_RWIN) & 0x8000) == 0;
             if (isCtrlOnly) {
                 if (keyDown) {
                     bool isFirst = !g_ctrlToggleDown.exchange(true);
@@ -161,6 +164,11 @@ static LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lP
                 return CallNextHookEx(g_keyboardHook, nCode, wParam, lParam);
             }
 
+            // 无论按下还是抬起，若带有修饰键（除纯 Ctrl 快速启停外，如 Alt、Shift、Win），一律不触发轮盘，直接放行给操作系统
+            if (IsModifierDown()) {
+                return CallNextHookEx(g_keyboardHook, nCode, wParam, lParam);
+            }
+
             if (keyDown) {
                 bool isFirstDown = !g_triggerDown.exchange(true);
                 if (isFirstDown) {
@@ -168,12 +176,14 @@ static LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lP
                     DispatchJoystickEvent("keydown", (int)vkCode, 0, 0, 0);
                 }
             } else if (keyUp) {
-                g_triggerDown.store(false);
-                InternalUnlock(); // C++ 本地保底立刻释放光标，防止 Rust 延迟
-                if (g_suppressNextTriggerUp.exchange(false)) {
-                    CLog("INFO", "Trigger keyup suppressed due to ESC cancel");
-                } else {
-                    DispatchJoystickEvent("keyup", (int)vkCode, 0, 0, 0); // 正常派发
+                bool wasDown = g_triggerDown.exchange(false);
+                if (wasDown || g_isJoystickMode.load()) {
+                    InternalUnlock(); // C++ 本地保底立刻释放光标，防止 Rust 延迟
+                    if (g_suppressNextTriggerUp.exchange(false)) {
+                        CLog("INFO", "Trigger keyup suppressed due to ESC cancel");
+                    } else {
+                        DispatchJoystickEvent("keyup", (int)vkCode, 0, 0, 0); // 正常派发
+                    }
                 }
             }
         } else {

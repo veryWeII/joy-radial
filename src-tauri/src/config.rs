@@ -13,6 +13,8 @@ pub struct AppSettings {
     pub close_to_tray: bool,
     #[serde(default)]
     pub run_as_admin: bool,
+    #[serde(default)]
+    pub context_menu_integration: bool,
     #[serde(default = "default_backend")]
     pub radial_backend: String,
     #[serde(default = "default_performance_mode")]
@@ -49,6 +51,7 @@ impl Default for AppSettings {
             start_minimized: false,
             close_to_tray: true,
             run_as_admin: false,
+            context_menu_integration: false,
             radial_backend: default_backend(),
             performance_mode: default_performance_mode(),
             enable_debug_log: false,
@@ -254,4 +257,126 @@ pub fn get_full_app_config() -> serde_json::Value {
         "themeConfig": theme_config,
         "appSettings": app_settings
     })
+}
+
+pub fn append_path_to_user_config(path: &Path) -> Result<(String, String), String> {
+    let clean_str = path.to_string_lossy().to_string();
+    let clean_path_str = clean_str.strip_prefix(r"\\?\").unwrap_or(&clean_str).to_string();
+
+    let (item_name, item) = if path.is_dir() {
+        let dir_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&clean_path_str)
+            .to_string();
+        let item = serde_json::json!({
+            "name": dir_name,
+            "icon": "📁",
+            "type": "OPEN_PATH",
+            "path": clean_path_str
+        });
+        (dir_name, item)
+    } else {
+        let is_exe = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("exe"))
+            .unwrap_or(false);
+
+        if is_exe {
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("应用程序")
+                .to_string();
+            let file_name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("program.exe")
+                .to_string();
+            let item = serde_json::json!({
+                "name": stem,
+                "icon": "🚀",
+                "type": "ACTIVATE_OR_LAUNCH",
+                "processName": file_name,
+                "path": clean_path_str
+            });
+            (stem, item)
+        } else {
+            let file_name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&clean_path_str)
+                .to_string();
+            let item = serde_json::json!({
+                "name": file_name,
+                "icon": "📄",
+                "type": "OPEN_PATH",
+                "path": clean_path_str
+            });
+            (file_name, item)
+        }
+    };
+
+    let mut user_config = get_user_menu_config();
+    let wheels = user_config
+        .get_mut("wheels")
+        .and_then(|w| w.as_array_mut())
+        .ok_or_else(|| "user-config.json 中未找到有效的 wheels 数组".to_string())?;
+
+    if wheels.is_empty() {
+        wheels.push(serde_json::json!({
+            "name": "主轮盘",
+            "themeId": "midnight",
+            "segments": [
+                { "label": item_name, "items": [item] }
+            ]
+        }));
+    } else {
+        let first_wheel = &mut wheels[0];
+        let segments = first_wheel
+            .get_mut("segments")
+            .and_then(|s| s.as_array_mut())
+            .ok_or_else(|| "第一轮盘中未找到有效的 segments 数组".to_string())?;
+
+        let mut inserted = false;
+        // 寻找首个 items 为空的槽位
+        for segment in segments.iter_mut() {
+            let is_empty = segment
+                .get("items")
+                .and_then(|it| it.as_array())
+                .map_or(true, |arr| arr.is_empty());
+            if is_empty {
+                segment["label"] = serde_json::json!(item_name);
+                segment["items"] = serde_json::json!([item.clone()]);
+                inserted = true;
+                break;
+            }
+        }
+
+        // 若全满则追加到扇区 0
+        if !inserted {
+            if !segments.is_empty() {
+                if let Some(items) = segments[0].get_mut("items").and_then(|it| it.as_array_mut()) {
+                    items.push(item);
+                } else {
+                    segments[0]["items"] = serde_json::json!([item]);
+                }
+                if segments[0].get("label").and_then(|l| l.as_str()) == Some("空") {
+                    segments[0]["label"] = serde_json::json!(item_name);
+                }
+            } else {
+                segments.push(serde_json::json!({
+                    "label": item_name,
+                    "items": [item]
+                }));
+            }
+        }
+    }
+
+    save_user_menu_config(&user_config)?;
+    Ok((item_name, clean_path_str))
 }

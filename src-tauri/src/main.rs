@@ -5,6 +5,7 @@ mod action_executor;
 mod autostart;
 mod config;
 mod native_hook;
+mod shell_menu;
 mod status;
 use config::{
     append_log, get_config_dir, get_log_file_path, write_json_file,
@@ -158,9 +159,33 @@ async fn save_config(
                 );
             }
         }
+        if let Some(val) = settings_part
+            .get("contextMenuIntegration")
+            .or_else(|| settings_part.get("context_menu_integration"))
+        {
+            let enable = val.as_bool().unwrap_or(false);
+            if enable {
+                if let Err(err) = shell_menu::register_shell_menu() {
+                    append_log("WARN", &format!("设置右键菜单集成失败: {err}"));
+                } else {
+                    append_log(
+                        "INFO",
+                        "右键菜单集成状态更新成功: contextMenuIntegration = true",
+                    );
+                }
+            } else {
+                if let Err(err) = shell_menu::unregister_shell_menu() {
+                    append_log("WARN", &format!("注销右键菜单集成失败: {err}"));
+                } else {
+                    append_log(
+                        "INFO",
+                        "右键菜单集成状态更新成功: contextMenuIntegration = false",
+                    );
+                }
+            }
+        }
         let _ = write_json_file(&app_settings_path, settings_part);
     }
-
     let _ = app.emit(
         "config-updated",
         json!({
@@ -400,6 +425,64 @@ async fn hide_hud_toast(app: AppHandle) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[tauri::command]
+async fn register_context_menu() -> Result<(), String> {
+    shell_menu::register_shell_menu()
+}
+
+#[tauri::command]
+async fn unregister_context_menu() -> Result<(), String> {
+    shell_menu::unregister_shell_menu()
+}
+
+#[tauri::command]
+async fn is_context_menu_registered() -> Result<bool, String> {
+    Ok(shell_menu::is_shell_menu_registered())
+}
+
+fn handle_add_path(app: &AppHandle, target_path: &str) {
+    append_log("INFO", &format!("Handling --add-path: {target_path}"));
+    let path = std::path::Path::new(target_path);
+    match config::append_path_to_user_config(path) {
+        Ok((name, _)) => {
+            append_log("INFO", &format!("Successfully added to wheel: {name}"));
+            let full_config = config::get_full_app_config();
+            let _ = app.emit(
+                "config-updated",
+                json!({
+                    "config": full_config,
+                    "wheelIndex": 0
+                }),
+            );
+            native_hook::show_hud_message(app, "已添加到轮盘", &format!("已加入 [{name}]"));
+        }
+        Err(err) => {
+            append_log("ERROR", &format!("Failed to append path to user config: {err}"));
+            native_hook::show_hud_message(app, "添加失败", &format!("无法加入: {err}"));
+        }
+    }
+}
+
+fn handle_cli_args(app: &AppHandle, args: &[String]) {
+    let mut handled_add_path = false;
+    let mut iter = args.iter().peekable();
+    while let Some(arg) = iter.next() {
+        if arg == "--add-path" {
+            if let Some(target) = iter.next() {
+                handle_add_path(app, target);
+                handled_add_path = true;
+            }
+        } else if let Some(target) = arg.strip_prefix("--add-path=") {
+            handle_add_path(app, target);
+            handled_add_path = true;
+        }
+    }
+
+    if !handled_add_path && args.len() > 1 && !args.iter().any(|a| a == "--minimized" || a == "--start-minimized" || a == "--background") {
+        show_main_window(app);
+    }
+}
 fn show_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
@@ -442,7 +525,14 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
-
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            append_log("INFO", &format!("Single instance secondary launch with args: {:?}", args));
+            let has_add_path = args.iter().any(|a| a == "--add-path" || a.starts_with("--add-path="));
+            handle_cli_args(app, &args);
+            if !has_add_path {
+                show_main_window(app);
+            }
+        }))
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
@@ -468,6 +558,9 @@ fn main() {
             select_path,
             toggle_radial_menu,
             hide_hud_toast,
+            register_context_menu,
+            unregister_context_menu,
+            is_context_menu_registered,
         ])
         .setup(|app| {
             append_log(
@@ -492,7 +585,16 @@ fn main() {
                 }
             }
 
+            if app_settings.context_menu_integration {
+                if let Err(err) = shell_menu::register_shell_menu() {
+                    append_log("WARN", &format!("启动自愈注册表右键菜单集成失败: {err}"));
+                } else {
+                    append_log("INFO", "启动自愈: 已同步 Windows 资源管理器右键菜单注册表");
+                }
+            }
+
             let args: Vec<String> = std::env::args().collect();
+            handle_cli_args(app.handle(), &args);
             let should_start_minimized = app_settings.start_minimized
                 || args.iter().any(|arg| arg == "--minimized" || arg == "--start-minimized" || arg == "--background");
 

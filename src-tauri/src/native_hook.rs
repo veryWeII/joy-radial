@@ -21,6 +21,8 @@ static JOYSTICK_SESSION_ID: AtomicU64 = AtomicU64::new(0);
 static JOYSTICK_EVENT_DISPATCH_LOGGED: AtomicBool = AtomicBool::new(false);
 static JOYSTICK_EVENT_DISPATCH_ERROR_LOGGED: AtomicBool = AtomicBool::new(false);
 static HOTKEY_VK: u32 = 192; // VK_OEM_3 (` / ~)
+static LAST_KEYUP_TICK: AtomicU64 = AtomicU64::new(0);
+const DOUBLE_TAP_CYCLE_THRESHOLD_MS: u64 = 350;
 
 type JoystickEventCallback = extern "C" fn(
     type_ptr: *const c_char,
@@ -161,12 +163,13 @@ extern "C" fn on_c_joystick_event(
     let is_cancel = event_type == "cancel";
 
     if is_cancel {
+        LAST_KEYUP_TICK.store(0, Ordering::SeqCst);
         IS_JOYSTICK_MODE.store(false, Ordering::SeqCst);
         unsafe { set_joystick_mode(false); }
         if let Some(app) = APP_HANDLE.get() {
             let app = app.clone();
             std::thread::spawn(move || {
-                let _ = app.emit("joystick-reset", ());
+                let _ = app.emit("joystick-reset", json!({ "quickCycle": false }));
                 hide_radial_menu(&app, false);
             });
         }
@@ -174,6 +177,10 @@ extern "C" fn on_c_joystick_event(
     }
 
     if is_hotkey_up {
+        LAST_KEYUP_TICK.store(
+            unsafe { windows::Win32::System::SystemInformation::GetTickCount64() },
+            Ordering::SeqCst,
+        );
         IS_JOYSTICK_MODE.store(false, Ordering::SeqCst);
         unsafe { set_joystick_mode(false); }
         if let Some(app) = APP_HANDLE.get() {
@@ -194,8 +201,11 @@ extern "C" fn on_c_joystick_event(
             if let Some(app) = APP_HANDLE.get() {
                 let app = app.clone();
                 let session_id = JOYSTICK_SESSION_ID.fetch_add(1, Ordering::SeqCst) + 1;
+                let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+                let last_up = LAST_KEYUP_TICK.swap(0, Ordering::SeqCst);
+                let quick_cycle = (last_up > 0) && (now >= last_up) && (now - last_up <= DOUBLE_TAP_CYCLE_THRESHOLD_MS);
                 std::thread::spawn(move || {
-                    show_radial_menu(&app, session_id);
+                    show_radial_menu(&app, session_id, quick_cycle);
                 });
             }
         }
@@ -289,7 +299,7 @@ pub fn init_monitor_cache() -> (i32, i32, i32, i32) {
     current_rect
 }
 
-fn show_radial_menu(app: &AppHandle, session_id: u64) {
+fn show_radial_menu(app: &AppHandle, session_id: u64, quick_cycle: bool) {
     let monitor = active_monitor_rect();
     let width = (monitor.right - monitor.left).max(1);
     let height = (monitor.bottom - monitor.top).max(1);
@@ -350,8 +360,8 @@ fn show_radial_menu(app: &AppHandle, session_id: u64) {
             return;
         }
 
-        let _ = app.emit("joystick-reset", ());
-        append_log("INFO", "Tauri show_radial_menu executed");
+        let _ = app.emit("joystick-reset", json!({ "quickCycle": quick_cycle }));
+        append_log("INFO", &format!("Tauri show_radial_menu executed: quickCycle={quick_cycle}"));
     }
 }
 
@@ -399,4 +409,51 @@ pub fn stop_global_hook() {
 
 pub fn get_app_handle() -> Option<AppHandle> {
     APP_HANDLE.get().cloned()
+}
+
+pub fn show_hud_message(app: &AppHandle, title: &str, hint: &str) {
+    append_log("INFO", &format!("show_hud_message: title='{}', hint='{}'", title, hint));
+    if let Some(hud_win) = app.get_webview_window("hud_toast") {
+        let work_rect = active_monitor_work_rect();
+        let toast_w = 280;
+        let toast_h = 64;
+        let margin = 24;
+        let pos_x = work_rect.right - toast_w - margin;
+        let pos_y = work_rect.bottom - toast_h - margin;
+
+        let _ = hud_win.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
+            pos_x,
+            pos_y,
+        )));
+        let _ = hud_win.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
+            toast_w as u32,
+            toast_h as u32,
+        )));
+
+        #[cfg(target_os = "windows")]
+        if let Ok(raw_hwnd) = hud_win.hwnd() {
+            let hwnd = HWND(raw_hwnd.0 as _);
+            unsafe {
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    pos_x,
+                    pos_y,
+                    toast_w,
+                    toast_h,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            }
+        }
+        let _ = hud_win.show();
+    }
+
+    let _ = app.emit(
+        "hud-toast",
+        serde_json::json!({
+            "enabled": true,
+            "title": title,
+            "hint": hint,
+        }),
+    );
 }

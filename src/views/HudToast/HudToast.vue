@@ -15,10 +15,10 @@
         <!-- 状态文本 -->
         <div class="hud-content">
           <span class="hud-title">
-            {{ isEnabled ? '轮盘已启用' : '轮盘已停用' }}
+            {{ customTitle || (isEnabled ? '轮盘已启用' : '轮盘已停用') }}
           </span>
           <span class="hud-hint">
-            {{ isEnabled ? '长按 ~ 呼出' : '~ 正常输入' }}
+            {{ customHint || (isEnabled ? '长按 ~ 呼出' : '~ 正常输入') }}
           </span>
         </div>
       </div>
@@ -32,20 +32,24 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
 
 interface HudToastPayload {
-  enabled: boolean
+  enabled?: boolean
+  title?: string
+  hint?: string
 }
 
 const visible = ref(false)
 const isEnabled = ref(true)
+const customTitle = ref<string | null>(null)
+const customHint = ref<string | null>(null)
 const isBumping = ref(false)
-
 let hideTimer: ReturnType<typeof setTimeout> | null = null
 let unlistenFn: UnlistenFn | null = null
 
-function triggerToast(enabled: boolean) {
-  isEnabled.value = enabled
+function triggerToast(payload: HudToastPayload) {
+  isEnabled.value = payload.enabled ?? true
+  customTitle.value = payload.title || null
+  customHint.value = payload.hint || null
   visible.value = true
-
   // 触发微弹性跳动反馈
   isBumping.value = false
   void nextTick(() => {
@@ -64,6 +68,8 @@ function triggerToast(enabled: boolean) {
 }
 
 function onAfterLeave() {
+  customTitle.value = null
+  customHint.value = null
   // 淡出动画完全结束后，通知后端隐藏原生窗口
   invoke('hide_hud_toast').catch(() => {})
 }
@@ -71,7 +77,7 @@ function onAfterLeave() {
 onMounted(async () => {
   try {
     unlistenFn = await listen<HudToastPayload>('hud-toast', (event) => {
-      triggerToast(event.payload.enabled)
+      triggerToast(event.payload)
     })
   } catch (err) {
     console.error('[HudToast] Failed to subscribe to hud-toast event:', err)
@@ -212,6 +218,8 @@ onUnmounted(() => {
   align-items: baseline;
   gap: 8px;
   white-space: nowrap;
+  max-width: 230px;
+  overflow: hidden;
 }
 
 .hud-title {
@@ -219,6 +227,7 @@ onUnmounted(() => {
   font-weight: 600;
   color: rgba(255, 255, 255, 0.95);
   letter-spacing: 0.2px;
+  flex-shrink: 0;
 }
 
 .hud-hint {
@@ -226,8 +235,10 @@ onUnmounted(() => {
   font-weight: 400;
   color: rgba(255, 255, 255, 0.6);
   letter-spacing: 0.1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-
 /* Vue 过渡动画 */
 .hud-fade-enter-active {
   transition: opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);

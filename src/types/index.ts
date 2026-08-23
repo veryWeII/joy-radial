@@ -191,6 +191,7 @@ export interface AppSettings {
   startMinimized: boolean;
   closeToTray: boolean;
   runAsAdmin: boolean;
+  contextMenuIntegration: boolean;
   radialBackend: RadialBackend;
   performanceMode: PerformanceMode;
   enableDebugLog: boolean;
@@ -199,7 +200,6 @@ export interface AppSettings {
   native: NativeInputSettings;
   physics?: PhysicsConfig;
 }
-
 export interface PhysicsConfig {
   radii: {
     deadzone: number;
@@ -269,6 +269,7 @@ export type PathSelectionMode = 'file' | 'directory' | 'both';
 
 export interface AppRuntimeStatus {
   launchAtLoginEnabled: boolean;
+  contextMenuRegistered?: boolean;
   isElevated: boolean;
   configDirectory: string;
   isPackaged: boolean;

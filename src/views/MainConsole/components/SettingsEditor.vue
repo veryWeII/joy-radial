@@ -9,12 +9,12 @@
       </div>
       <div class="toolbar-actions">
         <button class="secondary-button" type="button" @click="refreshStatus">
-          <RefreshCw :size="16" />
+          <RefreshCw :size="15" />
           <span>刷新状态</span>
         </button>
         <button class="primary-button" type="button" @click="handleSave">
-          <Save :size="16" />
-          <span>保存</span>
+          <Save :size="15" />
+          <span>保存设置</span>
         </button>
         <span v-if="saveStatus" class="save-status" :class="{ success: isSuccess, error: !isSuccess }">
           {{ saveStatus }}
@@ -25,9 +25,9 @@
     <main class="settings-layout">
       <aside class="settings-index" aria-label="设置分区">
         <div class="index-card">
-          <span>渲染架构</span>
-          <strong>原生 GPU 加速</strong>
-          <small>高性能透明模糊与硬件加速</small>
+          <span class="index-card-label">渲染架构</span>
+          <strong class="index-card-title">原生 GPU 加速</strong>
+          <small class="index-card-desc">高性能透明模糊与硬件加速</small>
         </div>
         <nav class="index-nav">
           <button
@@ -44,145 +44,163 @@
       </aside>
 
       <div class="settings-sections">
-      <section v-if="activeSettingsTab === 'startup'" id="startup-settings" class="panel">
-        <div class="panel-heading">
-          <Rocket :size="18" />
-          <div>
-            <h3>启动与权限</h3>
-            <p>控制应用启动方式、托盘行为，以及是否需要管理员权限。</p>
+        <section v-if="activeSettingsTab === 'startup'" id="startup-settings" class="panel">
+          <div class="panel-heading">
+            <div class="panel-icon-wrap">
+              <Rocket :size="18" />
+            </div>
+            <div>
+              <h3>启动与权限</h3>
+              <p>控制应用启动方式、托盘行为，以及是否需要管理员权限。</p>
+            </div>
           </div>
-        </div>
 
-        <SettingToggle
-          title="开机自启"
-          description="登录 Windows 后自动启动轮盘助手。"
-          :model-value="settings.launchAtLogin"
-          @update:model-value="updateAppSetting('launchAtLogin', $event)"
-        />
-        <SettingToggle
-          title="启动时最小化到托盘"
-          description="适合配合开机自启使用，启动后不主动显示控制台窗口。"
-          :model-value="settings.startMinimized"
-          @update:model-value="updateAppSetting('startMinimized', $event)"
-        />
-        <SettingToggle
-          title="关闭窗口时最小化到托盘"
-          description="关闭控制台窗口时保持后台轮盘能力；关闭后仍可从托盘退出。"
-          :model-value="settings.closeToTray"
-          @update:model-value="updateAppSetting('closeToTray', $event)"
-        />
-        <div class="status-row">
-          <span>当前权限</span>
-          <strong :class="{ elevated: runtimeStatus?.isElevated }">
-            {{ runtimeStatus?.isElevated ? '管理员' : '普通用户' }}
-          </strong>
-        </div>
-        <SettingToggle
-          title="下次启动优先管理员运行"
-          description="启动后若不是管理员权限，会尝试弹出 UAC 并以管理员身份重启。"
-          :model-value="settings.runAsAdmin"
-          @update:model-value="updateAppSetting('runAsAdmin', $event)"
-        />
-        <button class="secondary-button wide" type="button" @click="handleRestartAsAdmin">
-          <Shield :size="16" />
-          <span>立即以管理员身份重启</span>
-        </button>
-      </section>
-
-      <section v-if="activeSettingsTab === 'display'" id="display-settings" class="panel">
-        <div class="panel-heading">
-          <Maximize2 :size="18" />
-          <div>
-            <h3>轮盘显示</h3>
-            <p>调整呼出轮盘的整体显示面积，不改变菜单内容。</p>
-          </div>
-        </div>
-
-        <div class="range-setting">
-          <div class="range-copy">
-            <strong>显示面积</strong>
-            <small>当前 {{ Math.round((settings.wheelScale ?? 1) * 100) }}%，可在呼出轮盘空白区按住中键拖动调整。</small>
-          </div>
-          <input
-            type="range"
-            min="0.75"
-            max="2"
-            step="0.01"
-            :value="settings.wheelScale ?? 1"
-            @input="updateWheelScale(($event.target as HTMLInputElement).value)"
+          <SettingToggle
+            title="开机自启"
+            description="登录 Windows 后自动启动轮盘助手。"
+            :model-value="settings.launchAtLogin"
+            @update:model-value="updateAppSetting('launchAtLogin', $event)"
           />
-          <div class="range-labels">
-            <span>75%</span>
-            <span>100%</span>
-            <span>200%</span>
+          <SettingToggle
+            title="启动时最小化到托盘"
+            description="适合配合开机自启使用，启动后不主动显示控制台窗口。"
+            :model-value="settings.startMinimized"
+            @update:model-value="updateAppSetting('startMinimized', $event)"
+          />
+          <SettingToggle
+            title="关闭窗口时最小化到托盘"
+            description="关闭控制台窗口时保持后台轮盘能力；关闭后仍可从托盘退出。"
+            :model-value="settings.closeToTray"
+            @update:model-value="updateAppSetting('closeToTray', $event)"
+          />
+          <SettingToggle
+            title="集成到 Windows 资源管理器右键菜单"
+            description="在文件或文件夹右键菜单中添加「添加到 JoyRadial 轮盘」，一键快速将目标加入轮盘。"
+            :model-value="settings.contextMenuIntegration"
+            @update:model-value="updateAppSetting('contextMenuIntegration', $event)"
+          />
+          <div class="status-row">
+            <span>当前运行权限</span>
+            <strong :class="{ elevated: runtimeStatus?.isElevated }">
+              {{ runtimeStatus?.isElevated ? '管理员权限' : '普通用户权限' }}
+            </strong>
           </div>
-        </div>
-
-        <SettingRange
-          title="激活放大幅度"
-          :description="`当前 ${Math.round((settings.activeSegmentGrowthScale ?? 1) * 100)}%，可在选中扇区时按住中键拖动调整。`"
-          :model-value="settings.activeSegmentGrowthScale ?? 1"
-          :min="0.75"
-          :max="1.5"
-          :step="0.01"
-          :labels="['75%', '100%', '150%']"
-          @update:model-value="updateActiveSegmentGrowthScale(String($event))"
-        />
-      </section>
-
-      <section v-if="activeSettingsTab === 'performance'" id="performance-settings" class="panel">
-        <div class="panel-heading">
-          <Gauge :size="18" />
-          <div>
-            <h3>性能模式</h3>
-            <p>调节轮盘透明模糊、动画节奏与拖动预览的视觉复杂度。</p>
+          <SettingToggle
+            title="下次启动优先管理员运行"
+            description="启动后若不是管理员权限，会尝试弹出 UAC 并以管理员身份重启。"
+            :model-value="settings.runAsAdmin"
+            @update:model-value="updateAppSetting('runAsAdmin', $event)"
+          />
+          <div class="panel-action-box">
+            <button class="secondary-button wide" type="button" @click="handleRestartAsAdmin">
+              <Shield :size="15" />
+              <span>立即以管理员身份重启</span>
+            </button>
           </div>
-        </div>
+        </section>
 
-        <div class="mode-options">
-          <label
-            v-for="mode in performanceModes"
-            :key="mode.value"
-            class="mode-option"
-            :class="{ active: settings.performanceMode === mode.value }"
-          >
+        <section v-if="activeSettingsTab === 'display'" id="display-settings" class="panel">
+          <div class="panel-heading">
+            <div class="panel-icon-wrap">
+              <Maximize2 :size="18" />
+            </div>
+            <div>
+              <h3>轮盘显示</h3>
+              <p>调整呼出轮盘的整体显示面积，不改变菜单内容。</p>
+            </div>
+          </div>
+
+          <div class="range-setting">
+            <div class="range-copy">
+              <strong>显示面积缩放</strong>
+              <small>当前 {{ Math.round((settings.wheelScale ?? 1) * 100) }}%，可在呼出轮盘空白区按住中键拖动调整。</small>
+            </div>
             <input
-              type="radio"
-              name="performance-mode"
-              :value="mode.value"
-              :checked="settings.performanceMode === mode.value"
-              @change="updateAppSetting('performanceMode', mode.value)"
+              type="range"
+              min="0.75"
+              max="2"
+              step="0.01"
+              :value="settings.wheelScale ?? 1"
+              @input="updateWheelScale(($event.target as HTMLInputElement).value)"
             />
-            <span>
-              <strong>{{ mode.title }}</strong>
-              <small>{{ mode.description }}</small>
-            </span>
-          </label>
-        </div>
-
-        <SettingToggle
-          title="启用拖动调试日志"
-          description="仅在排查轮盘拖动手感时开启；关闭可减少磁盘写入和控制台噪音。"
-          :model-value="settings.enableDebugLog"
-          @update:model-value="updateAppSetting('enableDebugLog', $event)"
-        />
-      </section>
-
-      <section v-if="activeSettingsTab === 'maintenance'" id="maintenance-settings" class="panel">
-        <div class="panel-heading">
-          <FolderOpen :size="18" />
-          <div>
-            <h3>配置维护</h3>
-            <p>打开应用配置目录，便于备份或手动检查配置文件。</p>
+            <div class="range-labels">
+              <span>75%</span>
+              <span>100%</span>
+              <span>200%</span>
+            </div>
           </div>
-        </div>
 
-        <div class="path-box">{{ runtimeStatus?.configDirectory || '正在读取...' }}</div>
-        <button class="secondary-button wide" type="button" @click="handleOpenConfigDirectory">
-          <FolderOpen :size="16" />
-          <span>打开配置目录</span>
-        </button>
-      </section>
+          <SettingRange
+            title="激活放大幅度"
+            :description="`当前 ${Math.round((settings.activeSegmentGrowthScale ?? 1) * 100)}%，可在选中扇区时按住中键拖动调整。`"
+            :model-value="settings.activeSegmentGrowthScale ?? 1"
+            :min="0.75"
+            :max="1.5"
+            :step="0.01"
+            :labels="['75%', '100%', '150%']"
+            @update:model-value="updateActiveSegmentGrowthScale(String($event))"
+          />
+        </section>
+
+        <section v-if="activeSettingsTab === 'performance'" id="performance-settings" class="panel">
+          <div class="panel-heading">
+            <div class="panel-icon-wrap">
+              <Gauge :size="18" />
+            </div>
+            <div>
+              <h3>性能模式</h3>
+              <p>调节轮盘透明模糊、动画节奏与拖动预览的视觉复杂度。</p>
+            </div>
+          </div>
+
+          <div class="mode-options">
+            <label
+              v-for="mode in performanceModes"
+              :key="mode.value"
+              class="mode-option"
+              :class="{ active: settings.performanceMode === mode.value }"
+            >
+              <input
+                type="radio"
+                name="performance-mode"
+                :value="mode.value"
+                :checked="settings.performanceMode === mode.value"
+                @change="updateAppSetting('performanceMode', mode.value)"
+              />
+              <span>
+                <strong>{{ mode.title }}</strong>
+                <small>{{ mode.description }}</small>
+              </span>
+            </label>
+          </div>
+
+          <SettingToggle
+            title="启用拖动调试日志"
+            description="仅在排查轮盘拖动手感时开启；关闭可减少磁盘写入和控制台噪音。"
+            :model-value="settings.enableDebugLog"
+            @update:model-value="updateAppSetting('enableDebugLog', $event)"
+          />
+        </section>
+
+        <section v-if="activeSettingsTab === 'maintenance'" id="maintenance-settings" class="panel">
+          <div class="panel-heading">
+            <div class="panel-icon-wrap">
+              <FolderOpen :size="18" />
+            </div>
+            <div>
+              <h3>配置维护</h3>
+              <p>打开应用配置目录，便于备份或手动检查配置文件。</p>
+            </div>
+          </div>
+
+          <div class="path-box">{{ runtimeStatus?.configDirectory || '正在读取...' }}</div>
+          <div class="panel-action-box">
+            <button class="secondary-button wide" type="button" @click="handleOpenConfigDirectory">
+              <FolderOpen :size="15" />
+              <span>打开配置目录</span>
+            </button>
+          </div>
+        </section>
       </div>
     </main>
   </div>
@@ -226,6 +244,7 @@ const SettingRange = defineComponent({
     ])
   },
 })
+
 const SettingToggle = defineComponent({
   name: 'SettingToggle',
   props: {
@@ -249,88 +268,74 @@ const SettingToggle = defineComponent({
   },
 })
 
-const settings = computed(() => store.appSettings)
-const runtimeStatus = ref<AppRuntimeStatus | null>(null)
+const activeSettingsTab = ref<'startup' | 'display' | 'performance' | 'maintenance'>('startup')
 const saveStatus = ref('')
 const isSuccess = ref(false)
-const activeSettingsTab = ref('startup')
-let statusTimer: ReturnType<typeof setTimeout> | null = null
+const runtimeStatus = ref<AppRuntimeStatus | null>(null)
+let statusTimeout: ReturnType<typeof setTimeout> | null = null
 
-
-const performanceModes: Array<{ value: PerformanceMode; title: string; description: string }> = [
-  {
-    value: 'quality',
-    title: '质感优先',
-    description: '完整模糊、完整动画、完整影子轮盘预览，适合性能充足的设备。',
-  },
-  {
-    value: 'balanced',
-    title: '均衡',
-    description: '降低模糊和动画时长，影子轮盘只显示近邻，适合日常使用。',
-  },
-  {
-    value: 'performance',
-    title: '性能优先',
-    description: '降低模糊和动画，隐藏横向拖动影子轮盘，适合低配或高负载场景。',
-  },
-]
+const settings = computed(() => store.appSettings)
 
 const settingsTabs = [
-  { id: 'startup', title: '启动与权限', description: '自启、托盘、管理员权限' },
-  { id: 'display', title: '轮盘显示', description: '尺寸和激活放大幅度' },
-  { id: 'performance', title: '性能模式', description: '动画、模糊和调试日志' },
-  { id: 'maintenance', title: '配置维护', description: '打开本地配置目录' },
+  { id: 'startup' as const, title: '启动与权限', description: '开机自启、托盘行为与管理员模式' },
+  { id: 'display' as const, title: '轮盘显示', description: '缩放比例与扇区激活放大' },
+  { id: 'performance' as const, title: '性能模式', description: 'GPU 模糊质量与调试输出' },
+  { id: 'maintenance' as const, title: '配置维护', description: '配置文件目录与数据备份' },
 ]
 
+const performanceModes: Array<{ value: PerformanceMode; title: string; description: string }> = [
+  { value: 'quality', title: '高品质', description: '完整毛玻璃与平滑过渡动画' },
+  { value: 'balanced', title: '均衡模式', description: '适合日常使用的适中特效' },
+  { value: 'performance', title: '极限性能', description: '极简渲染，优先保证低延迟' },
+]
 
 function showStatus(message: string, success: boolean) {
-  isSuccess.value = success
   saveStatus.value = message
-  if (statusTimer) clearTimeout(statusTimer)
-  statusTimer = setTimeout(() => {
+  isSuccess.value = success
+  if (statusTimeout) {
+    clearTimeout(statusTimeout)
+  }
+  statusTimeout = setTimeout(() => {
     saveStatus.value = ''
-  }, 3200)
+  }, 3000)
 }
-
-
-function clampWheelScale(value: number) {
-  return Math.max(0.75, Math.min(2, value))
-}
-
-function clampActiveSegmentGrowthScale(value: number) {
-  return Math.max(0.75, Math.min(1.5, value))
-}
-
 
 function updateWheelScale(value: string) {
-  updateAppSetting('wheelScale', clampWheelScale(Number(value)))
+  updateAppSetting('wheelScale', Number(value))
 }
 
 function updateActiveSegmentGrowthScale(value: string) {
-  updateAppSetting('activeSegmentGrowthScale', clampActiveSegmentGrowthScale(Number(value)))
+  updateAppSetting('activeSegmentGrowthScale', Number(value))
 }
 
-
 async function refreshStatus() {
+  if (!window.electronAPI?.getRuntimeStatus) return
   runtimeStatus.value = await window.electronAPI.getRuntimeStatus()
 }
 
 async function handleSave() {
-  const result = await saveConfiguration()
-  showStatus(result.message || (result.success ? '已保存' : '保存失败'), result.success)
-  await refreshStatus()
+  try {
+    const result = await saveConfiguration()
+    if (result.success) {
+      showStatus('基础设置已成功保存！', true)
+    } else {
+      showStatus(`保存失败：${result.message || '未知错误'}`, false)
+    }
+  } catch (error) {
+    showStatus(`保存失败：${String(error)}`, false)
+  }
 }
 
 async function handleOpenConfigDirectory() {
+  if (!window.electronAPI?.openConfigDirectory) return
   const result = await window.electronAPI.openConfigDirectory()
   if (!result.success) {
-    showStatus(`打开失败：${result.error ?? '未知错误'}`, false)
+    showStatus(`打开目录失败：${result.error ?? '未知错误'}`, false)
   }
 }
 
 async function handleRestartAsAdmin() {
-  if (!confirm('将关闭当前实例并弹出 UAC，以管理员身份重新启动。是否继续？')) return
-
+  if (!window.electronAPI?.restartAsAdmin) return
   const result = await window.electronAPI.restartAsAdmin()
   if (!result.success) {
     showStatus(`提权重启失败：${result.error ?? '未知错误'}`, false)
@@ -347,14 +352,15 @@ onMounted(() => {
   display: grid;
   place-items: center;
   min-height: 320px;
-  color: #667085;
+  color: var(--text-muted);
 }
 
 .settings-workbench {
   display: flex;
   flex-direction: column;
-  min-height: calc(100vh - 40px);
-  color: #1f2937;
+  min-height: calc(100vh - 100px);
+  color: var(--text-main);
+  box-sizing: border-box;
 }
 
 .settings-toolbar {
@@ -362,18 +368,22 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 10px 0 16px;
-  border-bottom: 1px solid #d9dee7;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
 }
 
 .settings-toolbar h2 {
   margin: 0;
-  font-size: 20px;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text-main);
 }
 
 .settings-toolbar p {
-  margin: 5px 0 0;
-  color: #667085;
+  margin: 3px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
 }
 
 .toolbar-actions {
@@ -385,8 +395,8 @@ onMounted(() => {
 
 .settings-layout {
   display: grid;
-  grid-template-columns: 230px minmax(0, 1fr);
-  gap: 14px;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 16px;
   align-items: start;
   padding-top: 14px;
 }
@@ -400,106 +410,137 @@ onMounted(() => {
 }
 
 .index-card {
-  display: grid;
-  gap: 4px;
-  padding: 14px;
-  border: 1px solid #d9dee7;
-  border-radius: 10px;
-  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-card);
 }
 
-.index-card span,
-.index-card small {
-  color: #667085;
-  font-size: 12px;
+.index-card-label {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
 }
 
-.index-card strong {
-  color: #1f2937;
-  font-size: 20px;
-  line-height: 1.2;
+.index-card-title {
+  color: var(--text-main);
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.index-card-desc {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  margin-top: 2px;
 }
 
 .index-nav {
-  display: grid;
-  gap: 8px;
-  padding: 12px;
-  border: 1px solid #d9dee7;
-  border-radius: 10px;
-  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-card);
 }
 
 .index-nav button {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 2px;
-  align-items: center;
+  align-items: flex-start;
   min-height: 48px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 7px;
+  padding: 8px 12px;
+  border: none;
+  border-radius: var(--radius-md);
   background: transparent;
-  color: #344054;
+  color: var(--text-regular);
   cursor: pointer;
-  font: inherit;
   text-align: left;
+  transition: all 0.15s ease;
 }
 
-.index-nav button:hover,
-.index-nav button.active {
-  background: #f6f8fb;
-  color: #1d4ed8;
+.index-nav button:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
 }
 
 .index-nav button.active {
-  background: #eff6ff;
+  background: var(--primary-light);
+  color: var(--primary);
 }
 
 .index-nav button strong {
   font-size: 13px;
+  font-weight: 600;
+}
+
+.index-nav button.active strong {
+  color: var(--primary);
 }
 
 .index-nav button small {
-  color: #667085;
+  color: var(--text-muted);
   font-size: 11px;
+}
+
+.index-nav button.active small {
+  color: var(--primary);
+  opacity: 0.85;
 }
 
 .settings-sections {
   display: grid;
-  gap: 14px;
+  gap: 16px;
 }
 
 .panel {
   min-width: 0;
-  border: 1px solid #d9dee7;
-  border-radius: 10px;
-  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
 .panel-heading {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr);
-  align-items: start;
-  gap: 10px;
-  min-height: 60px;
-  box-sizing: border-box;
-  padding: 14px;
-  border-bottom: 1px solid #edf0f5;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.panel-icon-wrap {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-md);
+  background: var(--primary-light);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--primary);
+  flex-shrink: 0;
 }
 
 .panel-heading h3 {
   margin: 0;
   font-size: 15px;
+  font-weight: 600;
+  color: var(--text-main);
 }
 
 .panel-heading p {
-  margin: 4px 0 0;
-  color: #667085;
+  margin: 2px 0 0;
+  color: var(--text-muted);
   font-size: 12px;
-}
-
-.panel > .status-row:first-of-type {
-  border-top: none;
 }
 
 .setting-row,
@@ -508,195 +549,265 @@ onMounted(() => {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 16px;
-  min-height: 60px;
-  padding: 12px 14px;
-  border-bottom: 1px solid #f0f2f6;
+  min-height: 56px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-light);
+  transition: background 0.15s ease;
 }
 
 .setting-row {
   cursor: pointer;
 }
 
+.setting-row:hover {
+  background: var(--bg-hover);
+}
+
 .setting-copy {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
 }
 
 .setting-copy strong,
 .status-row span {
-  color: #1f2937;
-  font-weight: 700;
+  color: var(--text-main);
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .setting-copy small {
-  color: #667085;
+  color: var(--text-muted);
+  font-size: 12px;
   line-height: 1.45;
 }
 
 input[type='checkbox'] {
-  width: 42px;
-  height: 24px;
-  accent-color: #2563eb;
+  width: 38px;
+  height: 20px;
+  accent-color: var(--primary);
+  cursor: pointer;
 }
 
 .status-row strong {
-  padding: 4px 10px;
+  padding: 3px 10px;
   border-radius: 999px;
-  background: #f3f4f6;
-  color: #475467;
+  background: var(--bg-subtle);
+  color: var(--text-regular);
   font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--border-subtle);
 }
 
 .status-row strong.elevated {
-  background: #dcfce7;
-  color: #166534;
+  background: var(--success-subtle);
+  color: var(--success);
+  border-color: rgba(22, 163, 74, 0.2);
 }
 
 .mode-options {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
-  padding: 14px;
-  border-bottom: 1px solid #f0f2f6;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-light);
 }
 
 .mode-option {
   display: grid;
   grid-template-columns: 18px minmax(0, 1fr);
-  gap: 9px;
-  min-height: 86px;
+  gap: 8px;
+  min-height: 80px;
   box-sizing: border-box;
   padding: 12px;
-  border: 1px solid #d9dee7;
-  border-radius: 8px;
-  background: #f9fafb;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
   cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.mode-option:hover {
+  border-color: var(--border-strong);
+  background: #ffffff;
 }
 
 .mode-option.active {
-  border-color: #2563eb;
-  background: #eff6ff;
+  border-color: var(--primary);
+  background: var(--primary-light);
+  box-shadow: 0 1px 3px rgba(37, 99, 235, 0.1);
 }
 
 .mode-option input {
-  margin-top: 3px;
-  accent-color: #2563eb;
+  margin-top: 2px;
+  accent-color: var(--primary);
 }
 
 .mode-option span {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 3px;
 }
 
 .mode-option strong {
-  color: #1f2937;
+  color: var(--text-main);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.mode-option.active strong {
+  color: var(--primary);
 }
 
 .mode-option small {
-  color: #667085;
-  line-height: 1.45;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.mode-option.active small {
+  color: var(--primary);
+  opacity: 0.85;
 }
 
 .range-setting {
-  display: grid;
-  gap: 12px;
-  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
 }
 
 .range-setting.border-top {
-  border-top: 1px solid #f0f2f6;
+  border-top: 1px solid var(--border-light);
 }
 
 .range-copy {
   display: flex;
   justify-content: space-between;
+  align-items: baseline;
   gap: 14px;
 }
 
 .range-copy strong {
-  color: #1f2937;
-  font-weight: 700;
+  color: var(--text-main);
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .range-copy small {
-  color: #667085;
-  line-height: 1.45;
+  color: var(--text-muted);
+  font-size: 12px;
   text-align: right;
 }
 
 .range-setting input[type='range'] {
   width: 100%;
-  accent-color: #2563eb;
+  height: 5px;
+  appearance: none;
+  background: var(--border-subtle);
+  border-radius: 3px;
+  outline: none;
+  cursor: pointer;
+}
+
+.range-setting input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--primary);
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+  transition: transform 0.1s ease;
+}
+
+.range-setting input[type='range']::-webkit-slider-thumb:hover {
+  transform: scale(1.2);
 }
 
 .range-labels {
   display: flex;
   justify-content: space-between;
-  color: #667085;
-  font-size: 12px;
+  color: var(--text-muted);
+  font-size: 11px;
 }
 
 .path-box {
-  margin: 14px;
+  margin: 14px 16px;
   padding: 10px 12px;
-  border: 1px solid #d9dee7;
-  border-radius: 8px;
-  background: #f9fafb;
-  color: #475467;
-  font-family: Consolas, 'Courier New', monospace;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  color: var(--text-regular);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
   overflow-wrap: anywhere;
 }
 
+.panel-action-box {
+  padding: 12px 16px;
+}
 
 .primary-button,
 .secondary-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  min-height: 36px;
-  padding: 0 13px;
-  border-radius: 7px;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  transition: all 0.15s ease;
 }
 
 .primary-button {
-  border: 1px solid #2563eb;
-  background: #2563eb;
+  border: 1px solid var(--primary);
+  background: var(--primary);
   color: #ffffff;
+  box-shadow: 0 1px 2px rgba(37, 99, 235, 0.2);
+}
+
+.primary-button:hover {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
 }
 
 .secondary-button {
-  border: 1px solid #cfd6e3;
+  border: 1px solid var(--border-strong);
   background: #ffffff;
-  color: #1f2937;
+  color: var(--text-regular);
 }
 
-.secondary-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.52;
+.secondary-button:hover {
+  background: var(--bg-hover);
+  border-color: var(--text-muted);
+  color: var(--text-main);
 }
 
 .secondary-button.wide {
-  width: calc(100% - 28px);
-  margin: 14px;
+  width: 100%;
 }
 
 .save-status {
-  color: #667085;
   font-size: 12px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 4px;
 }
 
 .save-status.success {
-  color: #047857;
+  color: var(--success);
+  background: var(--success-subtle);
 }
 
 .save-status.error {
-  color: #b42318;
+  color: var(--danger);
+  background: var(--danger-subtle);
 }
 
 @media (max-width: 980px) {

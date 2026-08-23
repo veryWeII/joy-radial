@@ -32,6 +32,7 @@ export const defaultAppSettings: AppSettings = {
   startMinimized: false,
   closeToTray: true,
   runAsAdmin: false,
+  contextMenuIntegration: false,
   radialBackend: 'vue',
   performanceMode: 'balanced',
   enableDebugLog: false,
@@ -284,10 +285,10 @@ export function addWheel() {
 }
 
 export function deleteWheel(wheelIndex: number) {
-  if (!store.menuConfig || !store.menuConfig.wheels[wheelIndex]) return
+  if (!store.menuConfig || !store.menuConfig.wheels[wheelIndex]) return false
   if (store.menuConfig.wheels.length <= 1) {
-    alert('至少需要保留一个轮盘。')
-    return
+    console.warn('Cannot delete the only remaining wheel')
+    return false
   }
 
   store.menuConfig.wheels.splice(wheelIndex, 1)
@@ -297,6 +298,7 @@ export function deleteWheel(wheelIndex: number) {
     store.menuConfig.wheels.length - 1,
   )
   switchWheel(Math.max(0, nextIndex))
+  return true
 }
 
 export function updateWheelName(newName: string) {

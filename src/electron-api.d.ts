@@ -14,7 +14,7 @@ import type {
 
 export interface IElectronAPI {
   onJoystickEvent: (callback: (event: unknown) => void) => () => void;
-  onReset: (callback: () => void) => () => void;
+  onReset: (callback: (payload?: { targetWheelKind?: string; quickCycle?: boolean }) => void) => () => void;
   onCycleWheel: (callback: () => void) => () => void;
   onConfigUpdated: (callback: (payload: ConfigUpdatedPayload) => void) => () => void;
   getConfig: () => Promise<AppConfig | null>;

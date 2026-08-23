@@ -1,8 +1,11 @@
 <template>
   <div id="main-console">
     <header class="console-header">
-      <div>
-        <h1>JoyRadial</h1>
+      <div class="brand-area">
+        <div class="brand-title-wrap">
+          <div class="brand-logo-mark"></div>
+          <h1>JoyRadial</h1>
+        </div>
         <p>配置轮盘功能、主题外观、基础选项与摇杆参数。</p>
       </div>
       <nav class="tab-nav" aria-label="控制台页面">
@@ -78,74 +81,128 @@ onMounted(async () => {
 </script>
 
 <style>
-/* App.vue 的一些基础样式 */
+/* App.vue 全局布局与外壳样式 */
 body {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   font-size: 14px;
+  background-color: var(--bg-canvas);
+  color: var(--text-regular);
 }
+
 #main-console {
-  background-color: #f0f2f5;
-  color: #333;
+  background-color: var(--bg-canvas);
+  color: var(--text-regular);
   height: 100vh;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
+
 .console-header {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: 18px;
-  padding: 14px 24px;
-  background: #ffffff;
-  border-bottom: 1px solid #d9dee7;
+  padding: 14px 28px;
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--border-subtle);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.02);
   flex-shrink: 0;
+  z-index: 10;
 }
+
+.brand-area {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.brand-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.brand-logo-mark {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: linear-gradient(135deg, var(--primary), #60a5fa);
+  box-shadow: 0 2px 4px rgba(37, 99, 235, 0.25);
+}
+
 .console-header h1 {
   margin: 0;
-  color: #1f2937;
-  font-size: 20px;
+  color: var(--text-main);
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   line-height: 1.25;
 }
+
 .console-header p {
-  margin: 4px 0 0;
-  color: #667085;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
 }
+
+/* 分段 Tab 控制器 (Segmented Control) */
 .tab-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 4px;
-  border: 1px solid #d9dee7;
-  border-radius: 10px;
-  background: #f8fafc;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  background: var(--bg-subtle);
+  user-select: none;
 }
+
 .tab-nav button {
-  min-height: 34px;
-  padding: 0 12px;
+  min-height: 30px;
+  padding: 0 14px;
   border: none;
   border-radius: 7px;
   background: transparent;
-  color: #475467;
+  color: var(--text-muted);
   cursor: pointer;
-  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
 }
+
+.tab-nav button:hover:not(.active) {
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.5);
+}
+
 .tab-nav button.active {
   background: #ffffff;
-  color: #1d4ed8;
+  color: var(--primary);
   font-weight: 600;
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
 }
+
 main {
   flex-grow: 1;
-  overflow-y: auto; /* 关键：当内容超长时，允许垂直滚动 */
-  padding: 20px; /* 提供一些内边距 */
+  overflow-y: auto;
+  padding: 20px 28px;
+  background-color: var(--bg-canvas);
 }
 
 @media (max-width: 980px) {
   .console-header {
     align-items: flex-start;
     flex-direction: column;
+    padding: 12px 20px;
+  }
+  main {
+    padding: 16px 20px;
   }
 }
 </style>

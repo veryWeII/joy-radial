@@ -4,7 +4,7 @@ import type { IElectronAPI } from '../electron-api';
 import type { AppConfig, ConfigUpdatedPayload, PathSelectionMode, RadialBackend, SaveConfigOptions } from '../types';
 
 const joystickCallbacks = new Set<(event: unknown) => void>();
-const resetCallbacks = new Set<() => void>();
+const resetCallbacks = new Set<(payload?: { targetWheelKind?: string; quickCycle?: boolean }) => void>();
 const cycleWheelCallbacks = new Set<() => void>();
 const configUpdatedCallbacks = new Set<(payload: ConfigUpdatedPayload) => void>();
 let hasLoggedJoystickReceipt = false;
@@ -28,10 +28,10 @@ if (typeof window !== 'undefined') {
     void invoke('log_message', { level: 'ERROR', message: `TauriBridge joystick-event subscription failed: ${message}` });
   });
 
-  void listen('joystick-reset', () => {
+  void listen<{ targetWheelKind?: string; quickCycle?: boolean }>('joystick-reset', (event) => {
     hasLoggedJoystickReceipt = false;
     for (const cb of resetCallbacks) {
-      cb();
+      cb(event.payload);
     }
   });
 
@@ -55,7 +55,7 @@ export const tauriAPI: IElectronAPI = {
       joystickCallbacks.delete(callback);
     };
   },
-  onReset: (callback: () => void) => {
+  onReset: (callback: (payload?: { targetWheelKind?: string; quickCycle?: boolean }) => void) => {
     resetCallbacks.add(callback);
     return () => {
       resetCallbacks.delete(callback);

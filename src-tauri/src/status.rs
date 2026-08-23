@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub struct AppRuntimeStatus {
     pub launch_at_login_enabled: bool,
+    pub context_menu_registered: bool,
     pub is_elevated: bool,
     pub config_directory: String,
     pub is_packaged: bool,
@@ -16,6 +17,7 @@ pub fn get_current_process_status() -> AppRuntimeStatus {
 
     AppRuntimeStatus {
         launch_at_login_enabled: crate::autostart::is_launch_at_login_enabled(),
+        context_menu_registered: crate::shell_menu::is_shell_menu_registered(),
         is_elevated: is_process_elevated(),
         config_directory: config_dir.to_string_lossy().to_string(),
         is_packaged: !cfg!(debug_assertions),

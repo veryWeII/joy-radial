@@ -1509,8 +1509,9 @@ function getPreviewSkinRimStyle(index: number): CSSProperties {
 .theme-workbench {
   display: flex;
   flex-direction: column;
-  min-height: calc(100vh - 40px);
-  color: #1f2937;
+  min-height: calc(100vh - 100px);
+  color: var(--text-main);
+  box-sizing: border-box;
 }
 
 .theme-toolbar {
@@ -1518,18 +1519,22 @@ function getPreviewSkinRimStyle(index: number): CSSProperties {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 10px 0 16px;
-  border-bottom: 1px solid #d9dee7;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
 }
 
 .theme-toolbar h2 {
   margin: 0;
-  font-size: 20px;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text-main);
 }
 
 .theme-toolbar p {
-  margin: 5px 0 0;
-  color: #667085;
+  margin: 3px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
 }
 
 .toolbar-actions,
@@ -1542,8 +1547,8 @@ function getPreviewSkinRimStyle(index: number): CSSProperties {
 
 .theme-layout {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr) minmax(380px, 500px);
-  gap: 14px;
+  grid-template-columns: 280px minmax(0, 1fr) minmax(360px, 460px);
+  gap: 16px;
   flex: 1;
   min-height: 0;
   padding-top: 14px;
@@ -1551,9 +1556,10 @@ function getPreviewSkinRimStyle(index: number): CSSProperties {
 
 .panel {
   min-width: 0;
-  border: 1px solid #d9dee7;
-  border-radius: 8px;
-  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-card);
 }
 
 .theme-list-panel,
@@ -1574,7 +1580,7 @@ function getPreviewSkinRimStyle(index: number): CSSProperties {
   position: sticky;
   top: 14px;
   align-self: start;
-  background: #fbfcfe;
+  background: #ffffff;
 }
 
 .theme-list-heading {
