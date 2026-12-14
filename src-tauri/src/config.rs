@@ -99,6 +99,13 @@ pub fn get_config_dir() -> PathBuf {
     dir
 }
 
+/// 返回图标缓存目录（`<config_dir>/icons`），不存在时自动创建。
+pub fn get_icons_dir() -> PathBuf {
+    let dir = get_config_dir().join("icons");
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
 pub fn get_log_file_path() -> PathBuf {
     let mut dir = get_config_dir();
     dir.push("app.log");

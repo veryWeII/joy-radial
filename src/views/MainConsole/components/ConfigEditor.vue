@@ -150,7 +150,9 @@
             type="button"
             @click="selectCurrentSegmentItem(index)"
           >
-            <span class="action-icon">{{ action.icon || action.name.slice(0, 2) }}</span>
+            <span class="action-icon">
+              <ActionIconHtml :icon="action.icon" :fallback-text="action.name.slice(0, 2)" :size="18" />
+            </span>
             <span class="action-main">
               <strong>{{ action.name || '未命名动作' }}</strong>
               <small>{{ actionTypeLabel(action.type) }} · {{ actionSummary(action) }}</small>
@@ -206,8 +208,41 @@
               <input id="action-name" v-model="selectedAction.name" placeholder="动作名称" />
             </div>
             <div class="field-group">
-              <label for="action-icon">图标 Emoji</label>
-              <input id="action-icon" v-model="selectedAction.icon" placeholder="✨" />
+              <label>动作图标</label>
+              <div class="icon-picker-field">
+                <button
+                  class="icon-picker-trigger"
+                  type="button"
+                  :title="selectedIconColorBadge ? `图标颜色：${selectedIconColorBadge.text}` : undefined"
+                  @click="isIconPickerOpen = true"
+                >
+                  <span class="icon-picker-preview">
+                    <ActionIconHtml
+                      :icon="selectedAction.icon"
+                      :fallback-text="selectedAction.name.slice(0, 2)"
+                      :size="20"
+                    />
+                  </span>
+                  <span class="icon-picker-label">{{ getIconDisplayLabel(selectedAction.icon) }}</span>
+                  <span class="icon-picker-badge">
+                    <span
+                      v-if="selectedIconColorBadge?.dotColor"
+                      class="icon-color-dot"
+                      :style="{ backgroundColor: selectedIconColorBadge.dotColor }"
+                    />
+                    <span>{{ selectedIconColorBadge && !selectedIconColorBadge.dotColor ? selectedIconColorBadge.text : '更换' }}</span>
+                  </span>
+                </button>
+                <button
+                  v-if="selectedAction.icon"
+                  class="icon-button"
+                  type="button"
+                  title="清除图标"
+                  @click="handleIconSelect('')"
+                >
+                  <X :size="14" />
+                </button>
+              </div>
             </div>
           </div>
 
@@ -264,9 +299,25 @@
                 <Keyboard :size="15" />
                 <span>{{ isRecordingShortcut ? '按下组合键...' : '录制快捷键' }}</span>
               </button>
+              <button class="secondary-button" type="button" @click="isShortcutPickerOpen = true">
+                <SlidersHorizontal :size="15" />
+                <span>点选</span>
+              </button>
               <button class="icon-button" type="button" title="清空快捷键" @click="clearShortcut">
                 <RotateCcw :size="15" />
               </button>
+            </div>
+            <div v-if="!isRecordingShortcut && shortcutConflicts.length > 0" class="shortcut-conflicts-list">
+              <div
+                v-for="(conflict, idx) in shortcutConflicts"
+                :key="`${conflict.kind}-${idx}`"
+                class="shortcut-conflict-banner"
+                :class="`level-${conflict.level}`"
+                role="alert"
+              >
+                <AlertTriangle :size="14" class="conflict-icon" />
+                <span class="conflict-message">{{ conflict.message }}</span>
+              </div>
             </div>
             <input
               v-if="isRecordingShortcut"
@@ -345,6 +396,20 @@
         </div>
       </Transition>
     </Teleport>
+
+    <IconPickerModal
+      v-model:visible="isIconPickerOpen"
+      :model-value="selectedAction?.icon"
+      :action-path="selectedAction?.path"
+      @select="handleIconSelect"
+    />
+
+    <ShortcutPickerModal
+      v-model:visible="isShortcutPickerOpen"
+      :model-value="selectedAction?.shortcut"
+      :existing-shortcuts="otherActionShortcuts"
+      @confirm="handleShortcutConfirm"
+    />
   </div>
 </template>
 
@@ -363,9 +428,24 @@ import {
   Plus,
   RotateCcw,
   Save,
+  SlidersHorizontal,
   Trash2,
   X,
 } from '@lucide/vue'
+import ActionIconHtml from '../../../components/ActionIconHtml.vue'
+import IconPickerModal from './IconPickerModal.vue'
+import ShortcutPickerModal from './ShortcutPickerModal.vue'
+import {
+  getIconDisplayLabel,
+  getIconResolvedHex,
+  parseIconValue,
+} from '../../../constants/iconLibrary'
+import {
+  checkShortcutConflicts,
+  formatShortcut,
+  normalizeShortcutOrder,
+  type ShortcutActionRef,
+} from '../../../constants/vkCodes'
 import {
   addSegmentItem,
   addWheel,
@@ -389,6 +469,8 @@ const isSuccess = ref(false)
 const isRecordingShortcut = ref(false)
 const recordingShortcut = ref<number[]>([])
 const shortcutCaptureInput = ref<HTMLInputElement | null>(null)
+const isIconPickerOpen = ref(false)
+const isShortcutPickerOpen = ref(false)
 let statusTimeout: ReturnType<typeof setTimeout> | null = null
 
 const wheels = computed(() => store.menuConfig?.wheels ?? [])
@@ -423,41 +505,73 @@ const selectedAction = computed(() => {
   return selectedActions.value[activeItemIndex.value]
 })
 
-const displayedShortcut = computed(() => {
-  const sc = selectedAction.value?.shortcut
-  if (!sc || sc.length === 0) return '未设置快捷键'
-  const keyMap: Record<number, string> = {
-    8: 'Backspace',
-    9: 'Tab',
-    13: 'Enter',
-    16: 'Shift',
-    17: 'Ctrl',
-    18: 'Alt',
-    20: 'CapsLock',
-    27: 'Escape',
-    32: 'Space',
-    37: 'Left',
-    38: 'Up',
-    39: 'Right',
-    40: 'Down',
-    46: 'Delete',
-    91: 'Win',
-    92: 'Win',
-    112: 'F1',
-    113: 'F2',
-    114: 'F3',
-    115: 'F4',
-    116: 'F5',
-    117: 'F6',
-    118: 'F7',
-    119: 'F8',
-    120: 'F9',
-    121: 'F10',
-    122: 'F11',
-    123: 'F12',
+// 解析当前动作图标的颜色模式，供图标选择器按钮展示极简色点/模式状态
+const selectedIconColorBadge = computed<{ dotColor: string | null; text: string } | null>(() => {
+  const icon = selectedAction.value?.icon
+  const parsed = parseIconValue(icon)
+  if (parsed.kind === 'brand' && parsed.colorMode === 'brand') {
+    return {
+      dotColor: getIconResolvedHex(icon) ?? parsed.brand.brandColor,
+      text: '官方原色',
+    }
   }
-  return sc.map((code) => keyMap[code] || String.fromCharCode(code)).join(' + ')
+  if ((parsed.kind === 'brand' || parsed.kind === 'lucide') && parsed.colorMode === 'custom') {
+    const customColor = getIconResolvedHex(icon) ?? parsed.customColor ?? null
+    return {
+      dotColor: customColor,
+      text: customColor?.toUpperCase() || '自定义色',
+    }
+  }
+  if ((parsed.kind === 'brand' || parsed.kind === 'lucide') && parsed.colorMode === 'theme') {
+    return {
+      dotColor: null,
+      text: '随主题',
+    }
+  }
+  return null
 })
+
+const displayedShortcut = computed(() => formatShortcut(selectedAction.value?.shortcut))
+
+const otherActionShortcuts = computed<ShortcutActionRef[]>(() => {
+  const wheelsList = store.menuConfig?.wheels ?? []
+  const currentWheelIdx = wheelsList[store.currentWheelIndex] ? store.currentWheelIndex : 0
+  const result: ShortcutActionRef[] = []
+
+  wheelsList.forEach((wheel, wheelIdx) => {
+    const wheelName = wheel.name || '轮盘'
+    ;(wheel.segments ?? []).forEach((segment, segIdx) => {
+      const segmentLabel = segment.label || `扇区${segIdx + 1}`
+      ;(segment.items ?? []).forEach((action, itemIdx) => {
+        if (
+          wheelIdx === currentWheelIdx &&
+          segIdx === store.selectedSegmentIndex &&
+          itemIdx === activeItemIndex.value
+        ) {
+          return
+        }
+        if (
+          (action.type === 'ACTIVATE_OR_LAUNCH' || action.type === 'COMMAND') &&
+          Array.isArray(action.shortcut) &&
+          action.shortcut.length > 0
+        ) {
+          result.push({
+            wheelName,
+            segmentLabel,
+            actionName: action.name || '未命名动作',
+            shortcut: action.shortcut,
+          })
+        }
+      })
+    })
+  })
+
+  return result
+})
+
+const shortcutConflicts = computed(() =>
+  checkShortcutConflicts(selectedAction.value?.shortcut, otherActionShortcuts.value),
+)
 
 function actionTypeLabel(type: ActionType): string {
   const map: Record<ActionType, string> = {
@@ -583,16 +697,28 @@ function handleShortcutKeydown(e: KeyboardEvent) {
   }
 }
 
+function handleIconSelect(icon: string) {
+  if (!selectedAction.value) return
+  updateSegmentAction(store.selectedSegmentIndex, activeItemIndex.value, { icon })
+}
+
 function handleShortcutKeyup(e: KeyboardEvent) {
   e.preventDefault()
   e.stopPropagation()
   if (recordingShortcut.value.length > 0 && selectedAction.value) {
     updateSegmentAction(store.selectedSegmentIndex, activeItemIndex.value, {
       ...selectedAction.value,
-      shortcut: [...recordingShortcut.value],
+      shortcut: normalizeShortcutOrder(recordingShortcut.value),
     })
   }
   isRecordingShortcut.value = false
+}
+
+function handleShortcutConfirm(shortcut: number[]) {
+  if (!selectedAction.value) return
+  updateSegmentAction(store.selectedSegmentIndex, activeItemIndex.value, {
+    shortcut,
+  })
 }
 
 function clearShortcut() {
@@ -989,6 +1115,18 @@ function getPreviewSectorPath(index: number) {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-canvas);
+  color: var(--text-main);
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.action-icon :deep(svg),
+.action-icon :deep(img) {
+  display: block;
+}
+
+/* 仅对文本/Emoji 兜底生效字体样式，避免影响内部彩色 SVG */
+.action-icon :deep(.action-icon-text) {
   font-size: 17px;
   color: var(--text-main);
 }
@@ -1111,8 +1249,96 @@ function getPreviewSectorPath(index: number) {
 
 .field-row.two-columns {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 96px;
+  grid-template-columns: minmax(0, 1fr) minmax(175px, 210px);
   gap: 12px;
+}
+
+.icon-picker-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.icon-picker-trigger {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--text-main);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.icon-picker-trigger:hover {
+  border-color: var(--primary);
+  background: var(--primary-light);
+}
+
+.icon-picker-preview {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.icon-picker-preview :deep(svg),
+.icon-picker-preview :deep(img) {
+  display: block;
+}
+
+/* 仅对文本/Emoji 兜底生效字体样式，避免影响内部彩色 SVG */
+.icon-picker-preview :deep(.action-icon-text) {
+  font-size: 14px;
+  color: var(--text-main);
+}
+
+.icon-picker-label {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-regular);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.icon-picker-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.icon-color-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid rgba(15, 23, 42, 0.2);
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+
+.icon-picker-trigger:hover .icon-picker-badge {
+  background: #ffffff;
+  color: var(--primary);
 }
 
 .field-group {
@@ -1175,11 +1401,12 @@ textarea:focus {
 
 .shortcut-recorder {
   min-height: 36px;
+  flex-wrap: wrap;
 }
 
 .shortcut-recorder code {
   flex: 1;
-  min-width: 0;
+  min-width: 120px;
   padding: 8px 10px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
@@ -1194,6 +1421,61 @@ textarea:focus {
   border-color: var(--primary);
   background: var(--primary-light);
   color: var(--primary);
+}
+
+.shortcut-conflicts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.shortcut-conflict-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid #fde68a;
+  border-left: 3px solid #d97706;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 12px;
+  line-height: 1.45;
+  min-width: 0;
+}
+
+.shortcut-conflict-banner.level-danger {
+  border-color: #fecaca;
+  border-left-color: #dc2626;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.shortcut-conflict-banner.level-warning {
+  border-color: #fde68a;
+  border-left-color: #d97706;
+  background: #fffbeb;
+  color: #92400e;
+}
+
+.shortcut-conflict-banner.level-info {
+  border-color: #bfdbfe;
+  border-left-color: #2563eb;
+  background: #eff6ff;
+  color: #1e40af;
+}
+
+.shortcut-conflict-banner .conflict-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.shortcut-conflict-banner .conflict-message {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .image-preview {

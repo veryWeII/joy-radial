@@ -6,6 +6,7 @@ mod autostart;
 #[cfg(feature = "break-guard")]
 mod break_guard;
 mod config;
+mod icon_manager;
 mod native_hook;
 mod shell_menu;
 mod status;
@@ -565,6 +566,12 @@ fn main() {
         register_context_menu,
         unregister_context_menu,
         is_context_menu_registered,
+        icon_manager::import_icon_file,
+        icon_manager::extract_app_icon,
+        icon_manager::preview_app_icon,
+        icon_manager::load_icon_data_url,
+        icon_manager::list_cached_icons,
+        icon_manager::scan_start_menu_apps,
         break_guard::get_break_guard_status,
         break_guard::get_break_guard_config,
         break_guard::save_break_guard_config,
@@ -594,6 +601,12 @@ fn main() {
         register_context_menu,
         unregister_context_menu,
         is_context_menu_registered,
+        icon_manager::import_icon_file,
+        icon_manager::extract_app_icon,
+        icon_manager::preview_app_icon,
+        icon_manager::load_icon_data_url,
+        icon_manager::list_cached_icons,
+        icon_manager::scan_start_menu_apps,
     ]);
 
     builder

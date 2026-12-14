@@ -3,13 +3,16 @@
 import type {
   AppConfig,
   AppRuntimeStatus,
+  CachedIconItem,
   ConfigUpdatedPayload,
+  ImportedIconResult,
   NativeCheckResult,
   NativeRuntimeStatus,
   PathSelectionMode,
   RadialBackend,
   SaveConfigOptions,
   SaveConfigResult,
+  StartMenuApp,
 } from './types';
 
 export interface IElectronAPI {
@@ -32,6 +35,12 @@ export interface IElectronAPI {
   startNativeMode: (options?: { restart?: boolean }) => Promise<SaveConfigResult & { path?: string }>;
   stopNativeMode: () => Promise<SaveConfigResult>;
   selectPath: (mode?: PathSelectionMode) => Promise<string | null>;
+  importIconFile?: () => Promise<ImportedIconResult | null>;
+  extractAppIcon?: (path: string) => Promise<ImportedIconResult>;
+  previewAppIcon?: (path: string) => Promise<string>;
+  loadIconDataUrl?: (filename: string) => Promise<string>;
+  listCachedIcons?: () => Promise<CachedIconItem[]>;
+  scanStartMenuApps?: () => Promise<StartMenuApp[]>;
   logMessage: (level: string, message: string) => Promise<void>;
   getLogs: () => Promise<string>;
   clearLogs: () => Promise<void>;

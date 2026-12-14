@@ -123,7 +123,17 @@
             <path v-if="showSkinSurface" :d="getSegmentPath(segment)" class="skin-segment-highlight" :style="getSegmentSkinHighlightStyle(segment)" />
             <path v-if="showSkinGrain" :d="getSegmentPath(segment)" class="skin-segment-grain" :style="getSegmentSkinGrainStyle(segment)" />
             <path v-if="showSkinSurface" :d="getSegmentPath(segment)" class="skin-segment-rim" :style="getSegmentSkinRimStyle(segment)" />
-            <text v-if="segment.icon" :x="getTextPosition(segment).x" :y="getTextPosition(segment).y" class="segment-text" :style="getTextStyle(segment)">{{ segment.icon }}</text>
+            <RadialSectorIcon
+              v-if="segment.icon"
+              :icon="segment.icon"
+              :x="getTextPosition(segment).x"
+              :y="getTextPosition(segment).y"
+              :size="Math.round((themeConfig.text.fontSize || 16) * 1.45)"
+              :color="getSegmentIconColor(segment)"
+              :opacity="segment.isSelected ? 1 : 0.7"
+              text-class="segment-text"
+              :text-style="getTextStyle(segment)"
+            />
           </g>
           
           <!-- 中心圆渲染逻辑不变 -->
@@ -161,14 +171,16 @@
               <circle cx="200" cy="200" r="90" class="wheel-preview-center" />
               <template v-if="showWheelPreviewText">
                 <template v-for="segment in item.segments" :key="`${segment.key}-text`">
-                  <text
+                  <RadialSectorIcon
                     v-if="segment.icon"
+                    :icon="segment.icon"
                     :x="segment.textX"
                     :y="segment.textY"
-                    class="wheel-preview-icon"
-                  >
-                    {{ segment.icon }}
-                  </text>
+                    :size="34"
+                    color="rgba(248, 250, 252, 0.78)"
+                    :opacity="1"
+                    text-class="wheel-preview-icon"
+                  />
                 </template>
               </template>
             </g>
@@ -251,6 +263,7 @@ import { useAnimatedSegments } from '../../../composables/useAnimatedSegments';
 import { useRadialInput } from '../../../composables/useRadialInput';
 import { useRadialMenuLogic } from '../../../composables/useRadialMenuLogic';
 import { useMenuState } from '../../../composables/useMenuState';
+import RadialSectorIcon from '../../../components/RadialSectorIcon.vue';
 import type { PerformanceMode, SkinPreset, SkinTextureKind, ThemeConfig, ThemePreset } from '../../../types';
 
 // 1. Instantiate the entire logic chain
@@ -1774,6 +1787,12 @@ const getTextStyle = (segment: any) => ({
     opacity: segment.isSelected ? 1 : 0.7,
     textShadow: '0px 1px 3px rgba(0,0,0,0.7)',
 });
+
+const getSegmentIconColor = (segment: any): string => (
+    segment.isSelected
+        ? themeConfig.value.colors.activeText ?? themeConfig.value.colors.text
+        : themeConfig.value.colors.text
+);
 
 const getSegmentSkinTintStyle = (segment: any): CSSProperties => ({
     fill: 'var(--skin-tint-color, rgba(255,255,255,0.25))',

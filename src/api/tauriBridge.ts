@@ -1,7 +1,16 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { IElectronAPI } from '../electron-api';
-import type { AppConfig, ConfigUpdatedPayload, PathSelectionMode, RadialBackend, SaveConfigOptions } from '../types';
+import type {
+  AppConfig,
+  CachedIconItem,
+  ConfigUpdatedPayload,
+  ImportedIconResult,
+  PathSelectionMode,
+  RadialBackend,
+  SaveConfigOptions,
+  StartMenuApp,
+} from '../types';
 
 const joystickCallbacks = new Set<(event: unknown) => void>();
 const resetCallbacks = new Set<(payload?: { targetWheelKind?: string; quickCycle?: boolean }) => void>();
@@ -117,6 +126,24 @@ export const tauriAPI: IElectronAPI = {
   },
   selectPath: async (mode?: PathSelectionMode) => {
     return await invoke('select_path', { mode });
+  },
+  importIconFile: async () => {
+    return await invoke<ImportedIconResult | null>('import_icon_file');
+  },
+  extractAppIcon: async (path: string) => {
+    return await invoke<ImportedIconResult>('extract_app_icon', { path });
+  },
+  previewAppIcon: async (path: string) => {
+    return await invoke<string>('preview_app_icon', { path });
+  },
+  loadIconDataUrl: async (filename: string) => {
+    return await invoke<string>('load_icon_data_url', { filename });
+  },
+  listCachedIcons: async () => {
+    return await invoke<CachedIconItem[]>('list_cached_icons');
+  },
+  scanStartMenuApps: async () => {
+    return await invoke<StartMenuApp[]>('scan_start_menu_apps');
   },
   logMessage: async (level: string, message: string) => {
     return await invoke('log_message', { level, message });

@@ -18,7 +18,8 @@ use windows::Win32::System::Memory::{
     GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    keybd_event, KEYEVENTF_KEYUP, VK_CONTROL, VK_MENU, VK_SHIFT,
+    keybd_event, MapVirtualKeyW, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
+    MAPVK_VK_TO_VSC, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -469,14 +470,41 @@ fn simulate_shortcut(shortcut: &[Value]) {
     }
 }
 
+/// 判断虚拟键码是否属于 Windows 扩展键（需要 KEYEVENTF_EXTENDEDKEY 标志）。
+fn is_extended_vk(vk: u8) -> bool {
+    matches!(
+        vk,
+        0x21..=0x28
+            | 0x2C..=0x2E
+            | 0x5B..=0x5D
+            | 0x6F
+            | 0x90
+            | 0xA3
+            | 0xA5
+            | 0xA6..=0xB7
+    )
+}
+
 fn simulate_key_combo(keys: &[u8]) {
     unsafe {
         for &key in keys {
-            keybd_event(key, 0, Default::default(), 0);
+            let scan = MapVirtualKeyW(key as u32, MAPVK_VK_TO_VSC) as u8;
+            let flags = if is_extended_vk(key) {
+                KEYEVENTF_EXTENDEDKEY
+            } else {
+                KEYBD_EVENT_FLAGS(0)
+            };
+            keybd_event(key, scan, flags, 0);
         }
         thread::sleep(Duration::from_millis(15));
         for &key in keys.iter().rev() {
-            keybd_event(key, 0, KEYEVENTF_KEYUP, 0);
+            let scan = MapVirtualKeyW(key as u32, MAPVK_VK_TO_VSC) as u8;
+            let flags = if is_extended_vk(key) {
+                KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP
+            } else {
+                KEYEVENTF_KEYUP
+            };
+            keybd_event(key, scan, flags, 0);
         }
     }
 }
@@ -602,5 +630,20 @@ mod tests {
 
         let slot = resolve_target_slot(&config, &action);
         assert_eq!(slot, Some((1, 1)));
+    }
+
+    #[test]
+    fn test_is_extended_vk() {
+        // 方向键、导航键、Win 键、右修饰键、多媒体/NumLock/小键盘除号等扩展键
+        for vk in [
+            0x21, 0x24, 0x25, 0x28, 0x2C, 0x2D, 0x2E, 0x5B, 0x5C, 0x5D, 0x6F, 0x90, 0xA3, 0xA5,
+            0xA6, 0xB7,
+        ] {
+            assert!(is_extended_vk(vk), "expected 0x{vk:02X} to be extended");
+        }
+        // 普通字母与左修饰键不是扩展键
+        for vk in [b'A', b'C', b'V', 0x0D, 0x10, 0x11, 0x12, 0x20, 0xA2, 0xA4] {
+            assert!(!is_extended_vk(vk), "expected 0x{vk:02X} not to be extended");
+        }
     }
 }

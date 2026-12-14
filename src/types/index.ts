@@ -468,3 +468,21 @@ export interface NativeCheckResult extends SaveConfigResult {
   path?: string;
   status?: NativeStatusReport;
 }
+
+export interface ImportedIconResult {
+  iconValue: string;
+  filename: string;
+  dataUrl: string;
+}
+
+export interface CachedIconItem {
+  iconValue: string;
+  filename: string;
+  dataUrl: string;
+}
+
+export interface StartMenuApp {
+  name: string;
+  lnkPath: string;
+  targetPath?: string | null;
+}
