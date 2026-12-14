@@ -4,15 +4,17 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder}
 
 #[cfg(target_os = "windows")]
 use windows::Win32::{
-    Foundation::{HWND, POINT, RECT},
+    Foundation::{BOOL, HWND, LPARAM, POINT, RECT},
     Graphics::Gdi::{
-        GetMonitorInfoW, MonitorFromPoint, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, HDC, HMONITOR, MONITORINFO,
+        MONITOR_DEFAULTTONEAREST,
     },
     UI::WindowsAndMessaging::{
         GetCursorPos, GetSystemMetrics, GetWindowLongW, SetWindowLongW, SetWindowPos, ShowWindow,
-        GWL_EXSTYLE, HWND_TOPMOST, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-        SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
-        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+        GWL_EXSTYLE, HWND_TOPMOST, MONITORINFOF_PRIMARY, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+        SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_SHOWWINDOW, SW_HIDE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_EX_TRANSPARENT,
     },
 };
 
@@ -24,10 +26,18 @@ const ALERT_LOGICAL_WIDTH: f64 = 480.0;
 const ALERT_LOGICAL_HEIGHT: f64 = 176.0;
 const ALERT_TOP_MARGIN: f64 = 24.0;
 
-static LAST_CURTAIN_MONITOR: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
+static LAST_CURTAIN_LAYOUT: Mutex<Option<Vec<(i32, i32, i32, i32)>>> = Mutex::new(None);
 
 #[cfg(target_os = "windows")]
-fn active_monitor_bounds() -> (RECT, RECT) {
+#[derive(Debug, Clone, Copy)]
+struct MonitorBounds {
+    rc_monitor: RECT,
+    rc_work: RECT,
+    is_primary: bool,
+}
+
+#[cfg(target_os = "windows")]
+fn active_monitor_bounds() -> MonitorBounds {
     unsafe {
         let mut cursor = POINT { x: 0, y: 0 };
         let target_pt = if GetCursorPos(&mut cursor).is_ok() {
@@ -45,7 +55,11 @@ fn active_monitor_bounds() -> (RECT, RECT) {
         };
 
         if !monitor.is_invalid() && GetMonitorInfoW(monitor, &mut info).as_bool() {
-            return (info.rcMonitor, info.rcWork);
+            return MonitorBounds {
+                rc_monitor: info.rcMonitor,
+                rc_work: info.rcWork,
+                is_primary: (info.dwFlags & MONITORINFOF_PRIMARY) != 0,
+            };
         }
 
         let left = GetSystemMetrics(SM_XVIRTUALSCREEN);
@@ -56,7 +70,99 @@ fn active_monitor_bounds() -> (RECT, RECT) {
             right: left + GetSystemMetrics(SM_CXVIRTUALSCREEN),
             bottom: top + GetSystemMetrics(SM_CYVIRTUALSCREEN),
         };
-        (fallback, fallback)
+        MonitorBounds {
+            rc_monitor: fallback,
+            rc_work: fallback,
+            is_primary: true,
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn enum_monitor_proc(
+    monitor: HMONITOR,
+    _hdc: HDC,
+    _rect: *mut RECT,
+    lparam: LPARAM,
+) -> BOOL {
+    if lparam.0 == 0 {
+        return BOOL(0);
+    }
+
+    let monitors = &mut *(lparam.0 as *mut Vec<MonitorBounds>);
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        rcMonitor: RECT::default(),
+        rcWork: RECT::default(),
+        dwFlags: 0,
+    };
+
+    if GetMonitorInfoW(monitor, &mut info).as_bool() {
+        monitors.push(MonitorBounds {
+            rc_monitor: info.rcMonitor,
+            rc_work: info.rcWork,
+            is_primary: (info.dwFlags & MONITORINFOF_PRIMARY) != 0,
+        });
+    }
+
+    BOOL(1)
+}
+
+#[cfg(target_os = "windows")]
+fn all_monitor_bounds() -> Vec<MonitorBounds> {
+    let mut monitors: Vec<MonitorBounds> = Vec::new();
+    let ok = unsafe {
+        EnumDisplayMonitors(
+            HDC::default(),
+            None,
+            Some(enum_monitor_proc),
+            LPARAM(&mut monitors as *mut Vec<MonitorBounds> as isize),
+        )
+        .as_bool()
+    };
+
+    if !ok || monitors.is_empty() {
+        return vec![active_monitor_bounds()];
+    }
+
+    monitors.sort_by_key(|m| {
+        (
+            !m.is_primary,
+            m.rc_monitor.left,
+            m.rc_monitor.top,
+            m.rc_monitor.right,
+            m.rc_monitor.bottom,
+        )
+    });
+    monitors
+}
+
+fn curtain_label(index: usize) -> String {
+    format!("{CURTAIN_LABEL}_{index}")
+}
+
+fn hide_window(win: &WebviewWindow) {
+    #[cfg(target_os = "windows")]
+    if let Ok(raw_hwnd) = win.hwnd() {
+        let hwnd = HWND(raw_hwnd.0 as _);
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+    let _ = win.hide();
+}
+
+#[cfg(target_os = "windows")]
+fn hide_extra_curtain_windows(app: &AppHandle, active_count: usize) {
+    let prefix = format!("{CURTAIN_LABEL}_");
+    for (label, win) in app.webview_windows() {
+        if label == CURTAIN_LABEL {
+            hide_window(&win);
+        } else if let Some(suffix) = label.strip_prefix(&prefix) {
+            if suffix.parse::<usize>().is_ok_and(|idx| idx >= active_count) {
+                hide_window(&win);
+            }
+        }
     }
 }
 
@@ -91,12 +197,13 @@ fn apply_alert_ex_style(win: &WebviewWindow) {
     }
 }
 
-fn ensure_curtain_window(app: &AppHandle) -> Option<WebviewWindow> {
-    if let Some(win) = app.get_webview_window(CURTAIN_LABEL) {
+fn ensure_curtain_window(app: &AppHandle, index: usize) -> Option<WebviewWindow> {
+    let label = curtain_label(index);
+    if let Some(win) = app.get_webview_window(&label) {
         return Some(win);
     }
 
-    match WebviewWindowBuilder::new(app, CURTAIN_LABEL, WebviewUrl::App(CURTAIN_URL.into()))
+    match WebviewWindowBuilder::new(app, &label, WebviewUrl::App(CURTAIN_URL.into()))
         .title("JoyRadial Break Curtain")
         .transparent(true)
         .decorations(false)
@@ -112,11 +219,11 @@ fn ensure_curtain_window(app: &AppHandle) -> Option<WebviewWindow> {
         Ok(win) => {
             #[cfg(target_os = "windows")]
             apply_curtain_ex_style(&win);
-            append_log("INFO", "BreakGuard lazily created break_curtain window");
+            append_log("INFO", &format!("BreakGuard lazily created {label} window"));
             Some(win)
         }
         Err(err) => {
-            append_log("ERROR", &format!("Failed to create break_curtain window: {err}"));
+            append_log("ERROR", &format!("Failed to create {label} window: {err}"));
             None
         }
     }
@@ -153,39 +260,60 @@ fn ensure_alert_window(app: &AppHandle) -> Option<WebviewWindow> {
     }
 }
 
-pub fn show_break_windows(app: &AppHandle) {
-    let curtain = ensure_curtain_window(app);
-    let alert = ensure_alert_window(app);
+#[cfg(target_os = "windows")]
+fn layout_from_monitors(monitors: &[MonitorBounds]) -> Vec<(i32, i32, i32, i32)> {
+    monitors
+        .iter()
+        .map(|mon| {
+            let mon_w = (mon.rc_monitor.right - mon.rc_monitor.left).max(1);
+            let mon_h = (mon.rc_monitor.bottom - mon.rc_monitor.top).max(1);
+            (mon.rc_monitor.left, mon.rc_monitor.top, mon_w, mon_h)
+        })
+        .collect()
+}
 
-    #[cfg(target_os = "windows")]
-    {
-        let (rc_monitor, rc_work) = active_monitor_bounds();
-        let mon_w = (rc_monitor.right - rc_monitor.left).max(1);
-        let mon_h = (rc_monitor.bottom - rc_monitor.top).max(1);
-
-        if let Some(curtain_win) = curtain.as_ref() {
-            apply_curtain_ex_style(curtain_win);
+#[cfg(target_os = "windows")]
+fn apply_curtain_layout(app: &AppHandle, layout: &[(i32, i32, i32, i32)]) {
+    for (idx, &(left, top, width, height)) in layout.iter().enumerate() {
+        if let Some(curtain_win) = ensure_curtain_window(app, idx) {
+            apply_curtain_ex_style(&curtain_win);
             if let Ok(raw_hwnd) = curtain_win.hwnd() {
                 let hwnd = HWND(raw_hwnd.0 as _);
                 unsafe {
                     let _ = SetWindowPos(
                         hwnd,
                         HWND_TOPMOST,
-                        rc_monitor.left,
-                        rc_monitor.top,
-                        mon_w,
-                        mon_h,
+                        left,
+                        top,
+                        width,
+                        height,
                         SWP_NOACTIVATE | SWP_SHOWWINDOW,
                     );
                 }
             }
-            if let Ok(mut last) = LAST_CURTAIN_MONITOR.lock() {
-                *last = Some((rc_monitor.left, rc_monitor.top, mon_w, mon_h));
-            }
+        }
+    }
+
+    hide_extra_curtain_windows(app, layout.len());
+}
+
+pub fn show_break_windows(app: &AppHandle) {
+    #[cfg(target_os = "windows")]
+    {
+        let monitors = all_monitor_bounds();
+        let layout = layout_from_monitors(&monitors);
+
+        apply_curtain_layout(app, &layout);
+
+        if let Ok(mut last) = LAST_CURTAIN_LAYOUT.lock() {
+            *last = Some(layout);
         }
 
-        if let Some(alert_win) = alert.as_ref() {
-            apply_alert_ex_style(alert_win);
+        // 最后定位并置顶悬浮卡片，确保其 Z-order 始终高于所有屏幕的幕帘窗口
+        if let Some(alert_win) = ensure_alert_window(app) {
+            let active = active_monitor_bounds();
+            let rc_work = active.rc_work;
+            apply_alert_ex_style(&alert_win);
             let scale = alert_win.scale_factor().unwrap_or(1.0).max(1.0);
             let card_w = (ALERT_LOGICAL_WIDTH * scale).round() as i32;
             let card_h = (ALERT_LOGICAL_HEIGHT * scale).round() as i32;
@@ -212,10 +340,10 @@ pub fn show_break_windows(app: &AppHandle) {
 
     #[cfg(not(target_os = "windows"))]
     {
-        if let Some(curtain_win) = curtain.as_ref() {
+        if let Some(curtain_win) = ensure_curtain_window(app, 0) {
             let _ = curtain_win.show();
         }
-        if let Some(alert_win) = alert.as_ref() {
+        if let Some(alert_win) = ensure_alert_window(app) {
             let _ = alert_win.show();
         }
     }
@@ -224,45 +352,27 @@ pub fn show_break_windows(app: &AppHandle) {
 pub fn sync_curtain_monitor(app: &AppHandle) {
     #[cfg(target_os = "windows")]
     {
-        let Some(curtain_win) = app.get_webview_window(CURTAIN_LABEL) else {
-            return;
-        };
+        let monitors = all_monitor_bounds();
+        let current_layout = layout_from_monitors(&monitors);
 
-        let (rc_monitor, _) = active_monitor_bounds();
-        let mon_w = (rc_monitor.right - rc_monitor.left).max(1);
-        let mon_h = (rc_monitor.bottom - rc_monitor.top).max(1);
-        let current_rect = (rc_monitor.left, rc_monitor.top, mon_w, mon_h);
-
-        let changed = {
-            let mut last = LAST_CURTAIN_MONITOR.lock().unwrap();
-            if *last != Some(current_rect) {
-                *last = Some(current_rect);
+        let changed = if let Ok(mut last) = LAST_CURTAIN_LAYOUT.lock() {
+            if last.as_deref() != Some(current_layout.as_slice()) {
+                *last = Some(current_layout.clone());
                 true
             } else {
                 false
             }
+        } else {
+            true
         };
 
         if !changed {
             return;
         }
 
-        if let Ok(raw_hwnd) = curtain_win.hwnd() {
-            let hwnd = HWND(raw_hwnd.0 as _);
-            unsafe {
-                let _ = SetWindowPos(
-                    hwnd,
-                    HWND_TOPMOST,
-                    current_rect.0,
-                    current_rect.1,
-                    current_rect.2,
-                    current_rect.3,
-                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                );
-            }
-        }
+        apply_curtain_layout(app, &current_layout);
 
-        // 保证悬浮卡片始终在幕布之上且不抢焦点
+        // 保证悬浮卡片始终在所有幕布之上且不抢焦点
         if let Some(alert_win) = app.get_webview_window(ALERT_LABEL) {
             if let Ok(raw_hwnd) = alert_win.hwnd() {
                 let hwnd = HWND(raw_hwnd.0 as _);
@@ -288,31 +398,24 @@ pub fn sync_curtain_monitor(app: &AppHandle) {
 }
 
 pub fn hide_break_windows(app: &AppHandle) {
-    if let Ok(mut last) = LAST_CURTAIN_MONITOR.lock() {
+    if let Ok(mut last) = LAST_CURTAIN_LAYOUT.lock() {
         *last = None;
     }
 
-    for label in [ALERT_LABEL, CURTAIN_LABEL] {
-        if let Some(win) = app.get_webview_window(label) {
-            #[cfg(target_os = "windows")]
-            if let Ok(raw_hwnd) = win.hwnd() {
-                let hwnd = HWND(raw_hwnd.0 as _);
-                unsafe {
-                    let _ = ShowWindow(hwnd, SW_HIDE);
-                }
-            }
-            let _ = win.hide();
+    for (label, win) in app.webview_windows() {
+        if label == ALERT_LABEL || label.starts_with(CURTAIN_LABEL) {
+            hide_window(&win);
         }
     }
 }
 
 pub fn destroy_break_windows(app: &AppHandle) {
-    if let Ok(mut last) = LAST_CURTAIN_MONITOR.lock() {
+    if let Ok(mut last) = LAST_CURTAIN_LAYOUT.lock() {
         *last = None;
     }
 
-    for label in [ALERT_LABEL, CURTAIN_LABEL] {
-        if let Some(win) = app.get_webview_window(label) {
+    for (label, win) in app.webview_windows() {
+        if label == ALERT_LABEL || label.starts_with(CURTAIN_LABEL) {
             let _ = win.destroy();
             append_log("INFO", &format!("BreakGuard destroyed {label} window"));
         }
