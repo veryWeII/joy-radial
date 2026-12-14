@@ -14,6 +14,7 @@ export type ActionType =
 export type WheelKind = 'normal' | 'clipboard';
 export type ClipboardSource = 'selection' | 'clipboard';
 export type PerformanceMode = 'quality' | 'balanced' | 'performance';
+export type WheelOpenMode = 'last' | 'fixed';
 export type RadialBackend = 'vue' | 'tauri' | 'electron';
 export type BackdropMaterialKind = 'mica' | 'acrylic' | 'frosted-glass';
 export type SkinTextureKind =
@@ -126,6 +127,7 @@ export interface WheelSegment {
 }
 
 export interface Wheel {
+  id?: string;
   name: string;
   kind?: WheelKind;
   themeId?: string;
@@ -197,6 +199,8 @@ export interface AppSettings {
   enableDebugLog: boolean;
   wheelScale: number;
   activeSegmentGrowthScale: number;
+  wheelOpenMode: WheelOpenMode;
+  fixedWheelId: string;
   native: NativeInputSettings;
   physics?: PhysicsConfig;
 }

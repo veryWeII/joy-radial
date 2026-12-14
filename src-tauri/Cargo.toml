@@ -9,6 +9,10 @@ edition = "2021"
 name = "joy-radial"
 path = "src/main.rs"
 
+[features]
+default = ["break-guard"]
+break-guard = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 cc = "1.0"

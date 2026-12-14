@@ -238,6 +238,7 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import type { CSSProperties } from 'vue';
 import {
     moveWheel,
+    resolveFixedWheelIndex,
     saveConfiguration,
     setWheelTheme,
     store,
@@ -1668,14 +1669,22 @@ onMounted(() => {
         }
     });
 
-    window.electronAPI.onReset((payload) => {
+    window.electronAPI.onReset((payload?: { quickCycle?: boolean; reason?: 'show' | 'cancel' }) => {
         cancelActiveDrag('joystick-reset');
         if (payload?.quickCycle) {
             // 快速双击/连击：平滑切换到下一个轮盘！
             cycleWheel(1);
-        } else {
-            // 普通呼出默认切回轮盘 0
-            if (store.currentWheelIndex !== 0) {
+        } else if (payload?.reason !== 'cancel') {
+            const openMode = store.appSettings?.wheelOpenMode ?? 'last';
+            if (openMode === 'fixed') {
+                const targetIndex = resolveFixedWheelIndex();
+                if (store.currentWheelIndex !== targetIndex) {
+                    switchWheel(targetIndex);
+                }
+            } else if (
+                (store.currentWheelIndex < 0 || store.currentWheelIndex >= wheels.value.length) &&
+                wheels.value.length > 0
+            ) {
                 switchWheel(0);
             }
         }

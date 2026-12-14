@@ -37,7 +37,7 @@
             :class="{ active: activeSettingsTab === tab.id }"
             @click="activeSettingsTab = tab.id"
           >
-            <strong>{{ tab.title }}</strong>
+            <strong>{{ tab.title ?? tab.label }}</strong>
             <small>{{ tab.description }}</small>
           </button>
         </nav>
@@ -140,6 +140,56 @@
             :labels="['75%', '100%', '150%']"
             @update:model-value="updateActiveSegmentGrowthScale(String($event))"
           />
+
+          <div class="sub-setting border-top">
+            <div class="sub-setting-header">
+              <strong>呼出默认轮盘</strong>
+              <small>选择每次长按呼出轮盘时默认定位到哪一个轮盘。</small>
+            </div>
+
+            <div class="mode-options two-columns compact-mode-options">
+              <label
+                v-for="mode in wheelOpenModes"
+                :key="mode.value"
+                class="mode-option"
+                :class="{ active: currentWheelOpenMode === mode.value }"
+              >
+                <input
+                  type="radio"
+                  name="wheel-open-mode"
+                  :value="mode.value"
+                  :checked="currentWheelOpenMode === mode.value"
+                  @change="handleWheelOpenModeChange(mode.value)"
+                />
+                <span>
+                  <strong>{{ mode.title }}</strong>
+                  <small>{{ mode.description }}</small>
+                </span>
+              </label>
+            </div>
+
+            <div v-if="currentWheelOpenMode === 'fixed'" class="select-setting">
+              <label class="select-copy" for="fixed-wheel-select">
+                <strong>默认目标轮盘</strong>
+                <small>仅在长按呼出时自动切回该轮盘。</small>
+              </label>
+              <select
+                id="fixed-wheel-select"
+                class="setting-select"
+                :value="resolvedFixedWheelId"
+                :disabled="wheels.length === 0"
+                @change="handleFixedWheelChange(($event.target as HTMLSelectElement).value)"
+              >
+                <option
+                  v-for="(wheel, index) in wheels"
+                  :key="wheel.id ?? index"
+                  :value="wheel.id ?? ''"
+                >
+                  {{ index + 1 }}. {{ wheel.name }}
+                </option>
+              </select>
+            </div>
+          </div>
         </section>
 
         <section v-if="activeSettingsTab === 'performance'" id="performance-settings" class="panel">
@@ -201,16 +251,18 @@
             </button>
           </div>
         </section>
+
+        <BreakGuardSettings v-if="activeSettingsTab === 'break-guard' && BreakGuardSettings" />
       </div>
     </main>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, defineComponent, h, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, defineComponent, h, onMounted, ref } from 'vue'
 import { FolderOpen, Gauge, Maximize2, RefreshCw, Rocket, Save, Shield } from '@lucide/vue'
 import { saveConfiguration, store, updateAppSetting } from '../../../store'
-import type { AppRuntimeStatus, PerformanceMode } from '../../../types'
+import type { AppRuntimeStatus, PerformanceMode, WheelOpenMode } from '../../../types'
 
 const SettingRange = defineComponent({
   name: 'SettingRange',
@@ -268,19 +320,60 @@ const SettingToggle = defineComponent({
   },
 })
 
-const activeSettingsTab = ref<'startup' | 'display' | 'performance' | 'maintenance'>('startup')
+type SettingsTabId = 'startup' | 'display' | 'performance' | 'maintenance' | 'break-guard'
+
+interface SettingsTabItem {
+  id: SettingsTabId
+  title?: string
+  label?: string
+  description: string
+}
+
+const BreakGuardSettings =
+  import.meta.env.VITE_ENABLE_BREAK_GUARD !== 'false'
+    ? defineAsyncComponent(() => import('../../../modules/break-guard/BreakGuardSettings.vue'))
+    : null
+
+const activeSettingsTab = ref<SettingsTabId>('startup')
 const saveStatus = ref('')
 const isSuccess = ref(false)
 const runtimeStatus = ref<AppRuntimeStatus | null>(null)
 let statusTimeout: ReturnType<typeof setTimeout> | null = null
 
 const settings = computed(() => store.appSettings)
+const wheels = computed(() => store.menuConfig?.wheels ?? [])
+const currentWheelOpenMode = computed<WheelOpenMode>(() => settings.value?.wheelOpenMode ?? 'last')
+const resolvedFixedWheelId = computed(() => {
+  const list = wheels.value
+  const currentId = settings.value?.fixedWheelId ?? ''
+  if (currentId && list.some((wheel) => wheel.id === currentId)) {
+    return currentId
+  }
+  return list[0]?.id ?? ''
+})
 
-const settingsTabs = [
-  { id: 'startup' as const, title: '启动与权限', description: '开机自启、托盘行为与管理员模式' },
-  { id: 'display' as const, title: '轮盘显示', description: '缩放比例与扇区激活放大' },
-  { id: 'performance' as const, title: '性能模式', description: 'GPU 模糊质量与调试输出' },
-  { id: 'maintenance' as const, title: '配置维护', description: '配置文件目录与数据备份' },
+const baseSettingsTabs: SettingsTabItem[] = [
+  { id: 'startup', title: '启动与权限', description: '开机自启、托盘行为与管理员模式' },
+  { id: 'display', title: '轮盘显示', description: '缩放比例、激活放大与呼出默认轮盘' },
+  { id: 'performance', title: '性能模式', description: 'GPU 模糊质量与调试输出' },
+  { id: 'maintenance', title: '配置维护', description: '配置文件目录与数据备份' },
+]
+
+const settingsTabs: SettingsTabItem[] =
+  import.meta.env.VITE_ENABLE_BREAK_GUARD !== 'false'
+    ? [
+        ...baseSettingsTabs,
+        {
+          id: 'break-guard',
+          label: '久坐提醒',
+          description: '连续工作计时、幕帘提醒与离座重置',
+        },
+      ]
+    : baseSettingsTabs
+
+const wheelOpenModes: Array<{ value: WheelOpenMode; title: string; description: string }> = [
+  { value: 'last', title: '记忆上次轮盘', description: '每次呼出时停留在上次退出时的轮盘（默认）' },
+  { value: 'fixed', title: '固定指定轮盘', description: '每次长按呼出自动切回指定轮盘（仍支持双击与滚轮切页）' },
 ]
 
 const performanceModes: Array<{ value: PerformanceMode; title: string; description: string }> = [
@@ -306,6 +399,22 @@ function updateWheelScale(value: string) {
 
 function updateActiveSegmentGrowthScale(value: string) {
   updateAppSetting('activeSegmentGrowthScale', Number(value))
+}
+
+function handleWheelOpenModeChange(mode: WheelOpenMode) {
+  updateAppSetting('wheelOpenMode', mode)
+  if (mode === 'fixed') {
+    const list = wheels.value
+    const currentId = settings.value?.fixedWheelId ?? ''
+    const isValid = Boolean(currentId && list.some((wheel) => wheel.id === currentId))
+    if (!isValid) {
+      updateAppSetting('fixedWheelId', list[0]?.id ?? '')
+    }
+  }
+}
+
+function handleFixedWheelChange(wheelId: string) {
+  updateAppSetting('fixedWheelId', wheelId)
 }
 
 async function refreshStatus() {
@@ -734,6 +843,100 @@ input[type='checkbox'] {
   font-size: 11px;
 }
 
+.sub-setting {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+.sub-setting.border-top {
+  border-top: 1px solid var(--border-light);
+}
+
+.sub-setting-header {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sub-setting-header strong {
+  color: var(--text-main);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sub-setting-header small {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.mode-options.two-columns {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.mode-options.compact-mode-options {
+  padding: 0;
+  border-bottom: none;
+}
+
+.select-setting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 240px);
+  align-items: center;
+  gap: 16px;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+}
+
+.select-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.select-copy strong {
+  color: var(--text-main);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.select-copy small {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.setting-select {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.setting-select:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+}
+
+.setting-select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .path-box {
   margin: 14px 16px;
   padding: 10px 12px;
@@ -817,7 +1020,9 @@ input[type='checkbox'] {
   }
 
   .settings-layout,
-  .mode-options {
+  .mode-options,
+  .mode-options.two-columns,
+  .select-setting {
     grid-template-columns: 1fr;
   }
 

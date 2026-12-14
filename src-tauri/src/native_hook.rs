@@ -169,7 +169,10 @@ extern "C" fn on_c_joystick_event(
         if let Some(app) = APP_HANDLE.get() {
             let app = app.clone();
             std::thread::spawn(move || {
-                let _ = app.emit("joystick-reset", json!({ "quickCycle": false }));
+                let _ = app.emit(
+                    "joystick-reset",
+                    json!({ "quickCycle": false, "reason": "cancel" }),
+                );
                 hide_radial_menu(&app, false);
             });
         }
@@ -350,6 +353,10 @@ fn show_radial_menu(app: &AppHandle, session_id: u64, quick_cycle: bool) {
             return;
         }
 
+        let _ = app.emit(
+            "joystick-reset",
+            json!({ "quickCycle": quick_cycle, "reason": "show" }),
+        );
         let _ = window.show();
 
         // 呼出后再次校验 session_id 与摇杆模式（防止 show 期间被释放）
@@ -360,7 +367,6 @@ fn show_radial_menu(app: &AppHandle, session_id: u64, quick_cycle: bool) {
             return;
         }
 
-        let _ = app.emit("joystick-reset", json!({ "quickCycle": quick_cycle }));
         append_log("INFO", &format!("Tauri show_radial_menu executed: quickCycle={quick_cycle}"));
     }
 }

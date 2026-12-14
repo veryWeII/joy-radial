@@ -3,6 +3,8 @@
 
 mod action_executor;
 mod autostart;
+#[cfg(feature = "break-guard")]
+mod break_guard;
 mod config;
 mod native_hook;
 mod shell_menu;
@@ -522,7 +524,7 @@ fn main() {
         "--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding",
     );
     append_log("INFO", "Application starting up in Tauri mode");
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -541,27 +543,60 @@ fn main() {
                     append_log("INFO", "Main window close intercepted; hidden to system tray");
                 }
             }
-        })
-        .invoke_handler(tauri::generate_handler![
-            get_config,
-            save_config,
-            preview_config,
-            get_runtime_status,
-            open_config_directory,
-            restart_as_admin,
-            selection_changed,
-            write_debug_log,
-            get_debug_log_path,
-            log_message,
-            get_logs,
-            clear_logs,
-            select_path,
-            toggle_radial_menu,
-            hide_hud_toast,
-            register_context_menu,
-            unregister_context_menu,
-            is_context_menu_registered,
-        ])
+        });
+
+    #[cfg(feature = "break-guard")]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        get_config,
+        save_config,
+        preview_config,
+        get_runtime_status,
+        open_config_directory,
+        restart_as_admin,
+        selection_changed,
+        write_debug_log,
+        get_debug_log_path,
+        log_message,
+        get_logs,
+        clear_logs,
+        select_path,
+        toggle_radial_menu,
+        hide_hud_toast,
+        register_context_menu,
+        unregister_context_menu,
+        is_context_menu_registered,
+        break_guard::get_break_guard_status,
+        break_guard::get_break_guard_config,
+        break_guard::save_break_guard_config,
+        break_guard::snooze_break_guard,
+        break_guard::reset_break_guard,
+        break_guard::toggle_pause_break_guard,
+        break_guard::preview_break_guard_alert,
+    ]);
+
+    #[cfg(not(feature = "break-guard"))]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        get_config,
+        save_config,
+        preview_config,
+        get_runtime_status,
+        open_config_directory,
+        restart_as_admin,
+        selection_changed,
+        write_debug_log,
+        get_debug_log_path,
+        log_message,
+        get_logs,
+        clear_logs,
+        select_path,
+        toggle_radial_menu,
+        hide_hud_toast,
+        register_context_menu,
+        unregister_context_menu,
+        is_context_menu_registered,
+    ]);
+
+    builder
         .setup(|app| {
             append_log(
                 "INFO",
@@ -659,6 +694,8 @@ fn main() {
             }
 
             native_hook::start_global_hook(app.handle().clone());
+            #[cfg(feature = "break-guard")]
+            break_guard::init(app.handle());
             let toggle = MenuItem::with_id(app, "toggle", "显示控制台", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&toggle, &quit])?;

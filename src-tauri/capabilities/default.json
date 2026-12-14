@@ -2,8 +2,9 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Allow both application windows to use Tauri core APIs and events.",
-  "windows": ["main", "radial_menu", "hud_toast"],
+  "windows": ["main", "radial_menu", "hud_toast", "break_curtain", "break_alert"],
   "permissions": [
-    "core:default"
+    "core:default",
+    "core:window:allow-start-dragging"
   ]
 }

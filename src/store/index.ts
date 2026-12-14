@@ -15,6 +15,7 @@ export type {
   ThemeConfig,
   ThemePreset,
   Wheel,
+  WheelOpenMode,
 } from '../types'
 
 export const store = reactive<AppState>({
@@ -38,6 +39,8 @@ export const defaultAppSettings: AppSettings = {
   enableDebugLog: false,
   wheelScale: 1,
   activeSegmentGrowthScale: 1,
+  wheelOpenMode: 'last',
+  fixedWheelId: '',
   native: {
     inputSensitivity: 1.25,
     deadzone: 40,
@@ -181,10 +184,56 @@ function getDefaultThemeId() {
   return themeConfig.defaultThemeId ?? themeConfig.defaultPresetId ?? themes[0]?.id
 }
 
+function ensureWheelIds(wheels: Wheel[]) {
+  const usedIds = new Set<string>()
+  for (const wheel of wheels) {
+    const existingId = wheel.id?.trim()
+    if (existingId && !usedIds.has(existingId)) {
+      wheel.id = existingId
+      usedIds.add(existingId)
+    } else if (existingId) {
+      wheel.id = undefined
+    }
+  }
+
+  let nextNumber = 1
+  for (const wheel of wheels) {
+    if (wheel.id?.trim()) continue
+    while (usedIds.has(`wheel-${nextNumber}`)) {
+      nextNumber += 1
+    }
+    const generatedId = `wheel-${nextNumber}`
+    wheel.id = generatedId
+    usedIds.add(generatedId)
+    nextNumber += 1
+  }
+}
+
+function generateWheelId(wheels: Wheel[]): string {
+  const existingIds = new Set(wheels.map((wheel) => wheel.id).filter(Boolean))
+  let candidate = `wheel-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+  while (existingIds.has(candidate)) {
+    candidate = `wheel-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+  }
+  return candidate
+}
+
+function normalizeAppSettings(appSettings?: AppSettings | null): AppSettings {
+  const resolved = appSettings ?? cloneConfig(defaultAppSettings)
+  if (resolved.wheelOpenMode !== 'last' && resolved.wheelOpenMode !== 'fixed') {
+    resolved.wheelOpenMode = 'last'
+  }
+  if (typeof resolved.fixedWheelId !== 'string') {
+    resolved.fixedWheelId = ''
+  }
+  return resolved
+}
+
 export function initState({ menuConfig, themeConfig, appSettings, physicsConfig: customPhysics }: AppConfig) {
+  ensureWheelIds(menuConfig.wheels)
   store.menuConfig = menuConfig
   store.themeConfig = normalizeThemeConfig(themeConfig)
-  store.appSettings = appSettings ?? cloneConfig(defaultAppSettings)
+  store.appSettings = normalizeAppSettings(appSettings)
   if (appSettings?.physics) {
     updatePhysicsConfig(appSettings.physics)
   } else if (customPhysics) {
@@ -198,9 +247,10 @@ export function initState({ menuConfig, themeConfig, appSettings, physicsConfig:
 
 export function syncState({ menuConfig, themeConfig, appSettings, physicsConfig: customPhysics }: AppConfig) {
   const previousSelection = [...store.segmentSelection]
+  ensureWheelIds(menuConfig.wheels)
   store.menuConfig = menuConfig
   store.themeConfig = normalizeThemeConfig(themeConfig)
-  store.appSettings = appSettings ?? store.appSettings ?? cloneConfig(defaultAppSettings)
+  store.appSettings = normalizeAppSettings(appSettings ?? store.appSettings)
   if (appSettings?.physics) {
     updatePhysicsConfig(appSettings.physics)
   } else if (customPhysics) {
@@ -276,10 +326,22 @@ export function selectSegmentItem(segmentIndex: number, itemIndex: number) {
   store.segmentSelection = nextSelectionArray
 }
 
+export function resolveFixedWheelIndex(): number {
+  const wheels = store.menuConfig?.wheels
+  if (!wheels || wheels.length === 0) return 0
+
+  const fixedId = store.appSettings?.fixedWheelId
+  if (!fixedId) return 0
+
+  const index = wheels.findIndex((wheel) => wheel.id === fixedId)
+  return index === -1 ? 0 : index
+}
+
 export function addWheel() {
   if (!store.menuConfig) return
 
   const newWheel = createEmptyWheel(store.menuConfig.wheels.length)
+  newWheel.id = generateWheelId(store.menuConfig.wheels)
   store.menuConfig.wheels.push(newWheel)
   switchWheel(store.menuConfig.wheels.length - 1)
 }
@@ -291,7 +353,14 @@ export function deleteWheel(wheelIndex: number) {
     return false
   }
 
-  store.menuConfig.wheels.splice(wheelIndex, 1)
+  const [removedWheel] = store.menuConfig.wheels.splice(wheelIndex, 1)
+  if (
+    removedWheel?.id &&
+    store.appSettings &&
+    store.appSettings.fixedWheelId === removedWheel.id
+  ) {
+    store.appSettings.fixedWheelId = store.menuConfig.wheels[0]?.id ?? ''
+  }
 
   const nextIndex = Math.min(
     wheelIndex <= store.currentWheelIndex ? store.currentWheelIndex - 1 : store.currentWheelIndex,

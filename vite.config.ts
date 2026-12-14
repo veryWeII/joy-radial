@@ -3,6 +3,7 @@ import { resolve } from 'path'
 import vue from '@vitejs/plugin-vue'
 
 const host = process.env.TAURI_DEV_HOST
+const enableBreakGuard = process.env.VITE_ENABLE_BREAK_GUARD !== 'false'
 
 export default defineConfig({
   clearScreen: false,
@@ -28,6 +29,9 @@ export default defineConfig({
         main: resolve(__dirname, 'index.html'),
         caller: resolve(__dirname, 'caller.html'),
         hud: resolve(__dirname, 'hud.html'),
+        ...(enableBreakGuard
+          ? { break_alert: resolve(__dirname, 'break-alert.html') }
+          : {}),
       },
     },
   },

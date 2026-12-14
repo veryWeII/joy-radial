@@ -25,6 +25,10 @@ pub struct AppSettings {
     pub wheel_scale: f64,
     #[serde(default = "default_one")]
     pub active_segment_growth_scale: f64,
+    #[serde(default = "default_wheel_open_mode")]
+    pub wheel_open_mode: String,
+    #[serde(default)]
+    pub fixed_wheel_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -43,6 +47,9 @@ fn default_performance_mode() -> String {
 fn default_one() -> f64 {
     1.0
 }
+fn default_wheel_open_mode() -> String {
+    "last".to_string()
+}
 
 impl Default for AppSettings {
     fn default() -> Self {
@@ -57,6 +64,8 @@ impl Default for AppSettings {
             enable_debug_log: false,
             wheel_scale: 1.0,
             active_segment_growth_scale: 1.0,
+            wheel_open_mode: default_wheel_open_mode(),
+            fixed_wheel_id: String::new(),
             physics: None,
             native: None,
         }
