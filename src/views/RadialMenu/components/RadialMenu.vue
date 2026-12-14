@@ -11,7 +11,11 @@
         ></span>
       </div>
       <svg :viewBox="`0 0 ${themeConfig.size} ${themeConfig.size}`">
-        <defs v-if="showSkinSurface">
+        <defs>
+          <clipPath id="center-reel-clip">
+            <rect :x="center.x - 76" :y="center.y - 35" width="152" height="72" rx="8" />
+          </clipPath>
+          <template v-if="showSkinSurface">
           <pattern id="skinGrainPattern" patternUnits="userSpaceOnUse" width="12" height="12" :patternTransform="skinPatternTransform">
             <template v-if="activeSkinTextureKind === 'weave'">
               <path d="M0 2 H12 M0 6 H12 M0 10 H12" class="skin-pattern-line" />
@@ -104,6 +108,7 @@
               preserveAspectRatio="xMidYMid slice"
             />
           </pattern>
+          </template>
         </defs>
         <!-- 
           去除了外层的 transform，因为动画现在作用于每个扇形内部的半径，
@@ -112,7 +117,7 @@
         <g>
           <!-- 循环遍历由 GSAP 实时更新的 animatedSegments 数组 -->
           <g
-            v-for="segment in animatedSegments"
+            v-for="(segment, segmentIndex) in animatedSegments"
             :key="segment.id"
             :transform="getSegmentDragTransform(segment)"
             :style="getSegmentDragStyle(segment)"
@@ -123,17 +128,94 @@
             <path v-if="showSkinSurface" :d="getSegmentPath(segment)" class="skin-segment-highlight" :style="getSegmentSkinHighlightStyle(segment)" />
             <path v-if="showSkinGrain" :d="getSegmentPath(segment)" class="skin-segment-grain" :style="getSegmentSkinGrainStyle(segment)" />
             <path v-if="showSkinSurface" :d="getSegmentPath(segment)" class="skin-segment-rim" :style="getSegmentSkinRimStyle(segment)" />
-            <RadialSectorIcon
-              v-if="segment.icon"
-              :icon="segment.icon"
-              :x="getTextPosition(segment).x"
-              :y="getTextPosition(segment).y"
-              :size="Math.round((themeConfig.text.fontSize || 16) * 1.45)"
-              :color="getSegmentIconColor(segment)"
-              :opacity="segment.isSelected ? 1 : 0.7"
-              text-class="segment-text"
-              :text-style="getTextStyle(segment)"
-            />
+            <g :ref="(el) => setSectorIconRef(segment.index, el)">
+              <RadialSectorIcon
+                v-if="segment.icon"
+                :icon="segment.icon"
+                :x="getTextPosition(segment).x"
+                :y="getTextPosition(segment).y"
+                :size="Math.round((themeConfig.text.fontSize || 16) * 1.45)"
+                :color="getSegmentIconColor(segment)"
+                :opacity="segment.isSelected ? 1 : 0.7"
+                text-class="segment-text"
+                :text-style="getTextStyle(segment)"
+              />
+            </g>
+            <g
+              v-if="(segment.actionCount ?? 0) > 1"
+              class="sector-action-indicator"
+              pointer-events="none"
+            >
+              <template v-for="(indicator, indIdx) in [sectorIndicators[segmentIndex]]" :key="indIdx">
+                <template v-if="indicator.mode === 'idle-dots'">
+                  <circle
+                    v-for="(dot, dotIdx) in indicator.dots"
+                    :key="dotIdx"
+                    :cx="dot.cx"
+                    :cy="dot.cy"
+                    :r="dot.r"
+                    :fill="themeConfig.colors.text"
+                    fill-opacity="0.24"
+                  />
+                </template>
+                <template v-else-if="indicator.mode === 'dots'">
+                  <circle
+                    v-for="(dot, dotIndex) in indicator.inactiveDots"
+                    :key="dotIndex"
+                    :cx="dot.cx"
+                    :cy="dot.cy"
+                    :r="dot.r"
+                    :fill="themeConfig.colors.text"
+                    fill-opacity="0.75"
+                    :stroke="themeConfig.colors.centerBackground"
+                    stroke-width="0.9"
+                    stroke-opacity="0.6"
+                  />
+                  <path
+                    :d="indicator.activePillPath"
+                    fill="none"
+                    :stroke="themeConfig.colors.centerBackground"
+                    :stroke-width="indicator.pillWidth + 1.8"
+                    stroke-opacity="0.65"
+                    stroke-linecap="round"
+                  />
+                  <path
+                    :d="indicator.activePillPath"
+                    fill="none"
+                    :stroke="themeConfig.colors.activeSegmentBackground ?? themeConfig.colors.segmentBackground"
+                    :stroke-width="indicator.pillWidth"
+                    stroke-opacity="1"
+                    stroke-linecap="round"
+                  />
+                </template>
+                <template v-else-if="indicator.mode === 'track'">
+                  <path
+                    :d="indicator.trackPath"
+                    fill="none"
+                    :stroke="themeConfig.colors.text"
+                    :stroke-width="indicator.trackWidth"
+                    stroke-opacity="0.28"
+                    stroke-linecap="round"
+                  />
+                  <path
+                    :d="indicator.thumbPath"
+                    fill="none"
+                    :stroke="themeConfig.colors.centerBackground"
+                    :stroke-width="indicator.thumbWidth + 1.8"
+                    stroke-opacity="0.65"
+                    stroke-linecap="round"
+                  />
+                  <path
+                    :d="indicator.thumbPath"
+                    fill="none"
+                    :stroke="themeConfig.colors.activeSegmentBackground ?? themeConfig.colors.segmentBackground"
+                    :stroke-width="indicator.thumbWidth"
+                    stroke-opacity="1"
+                    stroke-linecap="round"
+                  />
+                </template>
+              </template>
+            </g>
           </g>
           
           <!-- 中心圆渲染逻辑不变 -->
@@ -144,8 +226,77 @@
             <circle v-if="showSkinSurface" :cx="center.x" :cy="center.y" :r="themeConfig.radii.center" class="skin-center-highlight" :style="centerSkinHighlightStyle" />
             <circle v-if="showSkinGrain" :cx="center.x" :cy="center.y" :r="themeConfig.radii.center" class="skin-center-grain" :style="centerSkinGrainStyle" />
             <circle v-if="showSkinSurface" :cx="center.x" :cy="center.y" :r="themeConfig.radii.center" class="skin-center-rim" :style="centerSkinRimStyle" />
-            <text :x="center.x" :y="center.y - 10" class="segment-text" :style="centerInfoTextStyle">{{ centerInfo.title }}</text>
-            <text :x="center.x" :y="center.y + 15" class="segment-text" :style="{...centerInfoTextStyle, fontSize: '12px', fontWeight: 'normal'}">{{ centerInfo.description }}</text>
+            <template v-if="!centerMultiAction">
+              <text :x="center.x" :y="center.y - 10" class="segment-text" :style="centerInfoTextStyle">{{ centerInfo.title }}</text>
+              <text :x="center.x" :y="center.y + 15" class="segment-text" :style="{...centerInfoTextStyle, fontSize: '12px', fontWeight: 'normal'}">{{ centerInfo.description }}</text>
+            </template>
+            <template v-else-if="wheelDisplayScale < 0.9">
+              <text
+                :x="center.x"
+                :y="center.y - 22"
+                class="segment-text"
+                :style="{ fontSize: '12px', opacity: 0.75, fill: themeConfig.colors.text }"
+              >{{ centerMultiAction.compactLabel }}</text>
+              <text
+                :x="center.x"
+                :y="center.y + 2"
+                class="segment-text"
+                :style="{ fontSize: '15px', fontWeight: 'bold', fill: themeConfig.colors.text }"
+              >{{ centerMultiAction.compactActionName }}</text>
+              <text
+                :x="center.x"
+                :y="center.y + 26"
+                class="segment-text"
+                :style="{ fontSize: '11px', opacity: 0.72, fill: themeConfig.colors.text }"
+              >{{ `${centerMultiAction.counterText} ↕` }}</text>
+            </template>
+            <template v-else>
+              <text
+                :x="center.x"
+                :y="center.y - 48"
+                class="segment-text"
+                :style="{ fontSize: '11px', fontWeight: 600, opacity: 0.72, fill: themeConfig.colors.text }"
+              >{{ `${centerMultiAction.headerLabel} · ${centerMultiAction.counterText}` }}</text>
+              <rect
+                :x="center.x - 68"
+                :y="center.y - 12"
+                width="136"
+                height="26"
+                rx="13"
+                :fill="themeConfig.colors.activeSegmentBackground ?? themeConfig.colors.segmentBackground"
+                fill-opacity="0.18"
+                pointer-events="none"
+              />
+              <g clip-path="url(#center-reel-clip)" pointer-events="none">
+                <g ref="centerReelRef">
+                  <text
+                    v-if="centerMultiAction.prevName"
+                    :x="center.x"
+                    :y="center.y - 23"
+                    class="segment-text"
+                    :style="{ fontSize: '11.5px', opacity: 0.38, fill: themeConfig.colors.text }"
+                  >{{ centerMultiAction.prevName }}</text>
+                  <text
+                    :x="center.x"
+                    :y="center.y + 1"
+                    class="segment-text"
+                    :style="{ fontSize: '15px', fontWeight: 700, opacity: 1, fill: themeConfig.colors.text }"
+                  >{{ centerMultiAction.currentName }}</text>
+                  <text
+                    v-if="centerMultiAction.nextName"
+                    :x="center.x"
+                    :y="center.y + 25"
+                    class="segment-text"
+                    :style="{ fontSize: '11.5px', opacity: 0.38, fill: themeConfig.colors.text }"
+                  >{{ centerMultiAction.nextName }}</text>
+                </g>
+              </g>
+              <g :transform="`translate(${center.x}, ${center.y + 53})`" opacity="0.62" pointer-events="none">
+                <rect x="-22" y="-6.5" width="9" height="13" rx="4.5" fill="none" :stroke="themeConfig.colors.text" stroke-width="1.2" />
+                <line x1="-17.5" y1="-3.5" x2="-17.5" y2="-0.5" :stroke="themeConfig.colors.text" stroke-width="1.4" stroke-linecap="round" />
+                <text x="-8" y="0.5" text-anchor="start" dominant-baseline="middle" font-size="10" :fill="themeConfig.colors.text">滚轮</text>
+              </g>
+            </template>
           </g>
         </g>
       </svg>
@@ -246,8 +397,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import type { CSSProperties } from 'vue';
+import { gsap } from 'gsap';
 import {
     moveWheel,
     resolveFixedWheelIndex,
@@ -668,6 +820,200 @@ const centerInfo = computed(() => {
         };
     }
     return { title: currentWheel.value?.name || 'Menu', description: 'Move to select' };
+});
+
+type AnimatedSegmentWithVisuals = (typeof animatedSegments.value)[number] & {
+    visuals?: { startAngle: number; endAngle: number };
+};
+
+type SectorIndicator =
+    | { mode: 'none' }
+    | { mode: 'idle-dots'; dots: Array<{ cx: number; cy: number; r: number }> }
+    | {
+        mode: 'dots';
+        inactiveDots: Array<{ cx: number; cy: number; r: number }>;
+        activePillPath: string;
+        pillWidth: number;
+    }
+    | {
+        mode: 'track';
+        trackPath: string;
+        thumbPath: string;
+        trackWidth: number;
+        thumbWidth: number;
+    };
+
+function truncateCenterText(text: string, maxUnits: number): string {
+    let units = 0;
+    let result = '';
+    for (const ch of text) {
+        const charUnits = ch.charCodeAt(0) <= 0x7f ? 1 : 2;
+        if (units + charUnits > maxUnits) {
+            return `${result}…`;
+        }
+        units += charUnits;
+        result += ch;
+    }
+    return result;
+}
+
+function describeArcPath(
+    cx: number,
+    cy: number,
+    radius: number,
+    startAngle: number,
+    endAngle: number,
+): string {
+    const startRad = toRadians(startAngle);
+    const endRad = toRadians(endAngle);
+    const x1 = cx + radius * Math.cos(startRad);
+    const y1 = cy + radius * Math.sin(startRad);
+    const x2 = cx + radius * Math.cos(endRad);
+    const y2 = cy + radius * Math.sin(endRad);
+    const largeArc = Math.abs(endAngle - startAngle) > 180 ? 1 : 0;
+    return `M ${x1} ${y1} A ${radius} ${radius} 0 ${largeArc} 1 ${x2} ${y2}`;
+}
+
+function getSectorIndicator(segment: AnimatedSegmentWithVisuals): SectorIndicator {
+    const count = segment.actionCount ?? 0;
+    if (count <= 1) {
+        return { mode: 'none' };
+    }
+
+    const r2 = segment.animatedOuterRadius - themeConfig.value.padding.radial;
+    const visuals = segment.visuals ?? { startAngle: segment.enter[0], endAngle: segment.enter[1] };
+    const ang1 = visuals.startAngle + themeConfig.value.padding.angular;
+    const ang2 = visuals.endAngle - themeConfig.value.padding.angular;
+    const midAngle = (visuals.startAngle + visuals.endAngle) / 2;
+    const availableArc = Math.max(8, (ang2 - ang1) - 6);
+
+    if (!segment.isSelected) {
+        const idleR = r2 + 4.5;
+        const displayCount = count <= 7 ? count : 5;
+        const stepDeg = Math.min(4.2, availableArc / displayCount);
+        const dots: Array<{ cx: number; cy: number; r: number }> = [];
+        for (let i = 0; i < displayCount; i += 1) {
+            const angle = midAngle + (i - (displayCount - 1) / 2) * stepDeg;
+            const rad = toRadians(angle);
+            dots.push({
+                cx: center.value.x + idleR * Math.cos(rad),
+                cy: center.value.y + idleR * Math.sin(rad),
+                r: 1.4,
+            });
+        }
+        return { mode: 'idle-dots', dots };
+    }
+
+    const selectedIdx = segment.selectedActionIndex ?? 0;
+    const indicatorR = r2 + 5.5;
+
+    if (count <= 7) {
+        const stepDeg = Math.min(4.2, availableArc / count);
+        const pillHalf = Math.min(1.25, stepDeg * 0.28);
+        const inactiveDots: Array<{ cx: number; cy: number; r: number }> = [];
+        for (let i = 0; i < count; i += 1) {
+            if (i === selectedIdx) continue;
+            const angle = midAngle + (i - (count - 1) / 2) * stepDeg;
+            const rad = toRadians(angle);
+            inactiveDots.push({
+                cx: center.value.x + indicatorR * Math.cos(rad),
+                cy: center.value.y + indicatorR * Math.sin(rad),
+                r: 2.1,
+            });
+        }
+        const activeAngle = midAngle + (selectedIdx - (count - 1) / 2) * stepDeg;
+        const activePillPath = describeArcPath(
+            center.value.x,
+            center.value.y,
+            indicatorR,
+            activeAngle - pillHalf,
+            activeAngle + pillHalf,
+        );
+        return {
+            mode: 'dots',
+            inactiveDots,
+            activePillPath,
+            pillWidth: 4.4,
+        };
+    }
+
+    const trackSpan = Math.min(availableArc * 0.65, 28);
+    const trackStart = midAngle - trackSpan / 2;
+    const trackEnd = midAngle + trackSpan / 2;
+    const thumbSpan = Math.max(4, trackSpan / Math.min(count, 6));
+    const ratio = count > 1 ? selectedIdx / (count - 1) : 0;
+    const thumbStart = trackStart + ratio * (trackSpan - thumbSpan);
+
+    return {
+        mode: 'track',
+        trackPath: describeArcPath(center.value.x, center.value.y, indicatorR, trackStart, trackEnd),
+        thumbPath: describeArcPath(center.value.x, center.value.y, indicatorR, thumbStart, thumbStart + thumbSpan),
+        trackWidth: 3.2,
+        thumbWidth: 4.4,
+    };
+}
+
+const sectorIndicators = computed(() => animatedSegments.value.map(getSectorIndicator));
+
+const centerMultiAction = computed(() => {
+    const selectedIndex = activeSelectedIndex.value;
+    const item = selectedIndex !== -1 ? geometry.value[selectedIndex] : undefined;
+    if (!item || (item.actionCount ?? 0) <= 1) {
+        return null;
+    }
+
+    return {
+        headerLabel: truncateCenterText(item.label || '', 12),
+        counterText: `${(item.selectedActionIndex ?? 0) + 1}/${item.actionCount}`,
+        prevName: item.prevActionName ? truncateCenterText(item.prevActionName, 14) : '',
+        currentName: truncateCenterText(item.action?.name || 'No Action', 14),
+        nextName: item.nextActionName ? truncateCenterText(item.nextActionName, 14) : '',
+        compactLabel: truncateCenterText(item.label || '', 14),
+        compactActionName: truncateCenterText(item.action?.name || 'No Action', 14),
+    };
+});
+
+const actionScrollSeq = ref(0);
+const actionScrollDirection = ref<'next' | 'prev'>('next');
+const actionScrollSegmentIndex = ref(-1);
+const centerReelRef = ref<SVGGElement | null>(null);
+const sectorIconRefs = new Map<number, SVGGElement>();
+
+function setSectorIconRef(index: number, el: unknown) {
+    if (el instanceof SVGGElement) {
+        sectorIconRefs.set(index, el);
+    } else {
+        sectorIconRefs.delete(index);
+    }
+}
+
+watch(actionScrollSeq, async () => {
+    await nextTick();
+    const mode = performanceMode.value;
+    if (mode === 'performance') return;
+
+    const duration = mode === 'balanced' ? 0.09 : 0.12;
+    const dirSign = actionScrollDirection.value === 'next' ? 1 : -1;
+
+    const el = centerReelRef.value;
+    if (el) {
+        gsap.killTweensOf(el);
+        gsap.fromTo(
+            el,
+            { y: dirSign * 14, opacity: 0.35 },
+            { y: 0, opacity: 1, duration, ease: 'power2.out', clearProps: 'transform,opacity' },
+        );
+    }
+
+    const iconEl = sectorIconRefs.get(actionScrollSegmentIndex.value);
+    if (iconEl) {
+        gsap.killTweensOf(iconEl);
+        gsap.fromTo(
+            iconEl,
+            { y: dirSign * 6, opacity: 0.45 },
+            { y: 0, opacity: 1, duration, ease: 'power2.out', clearProps: 'transform,opacity' },
+        );
+    }
 });
 
 const currentAction = computed(() => {
@@ -1709,6 +2055,15 @@ onMounted(() => {
     });
 });
 
+onUnmounted(() => {
+    if (centerReelRef.value) {
+        gsap.killTweensOf(centerReelRef.value);
+    }
+    for (const iconEl of sectorIconRefs.values()) {
+        gsap.killTweensOf(iconEl);
+    }
+});
+
 // --- 新增：滚轮事件处理 ---
 const handleWheel = (event: WheelEvent) => {
   const direction = event.deltaY > 0 ? 'next' : 'prev';
@@ -1719,7 +2074,13 @@ const handleWheel = (event: WheelEvent) => {
     cycleWheel(direction === 'next' ? 1 : -1);
   } else {
     // 在扇区内，切换子项
+    const targetSegment = geometry.value[selectedIndex];
     switchSegmentItem(selectedIndex, direction);
+    if ((targetSegment?.actionCount ?? 0) > 1) {
+      actionScrollDirection.value = direction;
+      actionScrollSegmentIndex.value = selectedIndex;
+      actionScrollSeq.value += 1;
+    }
     sendSelectedAction(geometry.value[selectedIndex]?.action ?? null);
   }
 };

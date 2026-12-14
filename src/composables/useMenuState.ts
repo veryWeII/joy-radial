@@ -37,8 +37,12 @@ const createClipboardAction = (
   };
 };
 
-const resolveClipboardSlotAction = (segment: WheelSegment, segmentIndex: number): Action => {
-  const selectedItemIndex = store.segmentSelection[segmentIndex] ?? 0;
+const resolveClipboardSlotAction = (
+  segment: WheelSegment,
+  segmentIndex: number,
+  slotIndex = store.segmentSelection[segmentIndex] ?? 0,
+): Action => {
+  const selectedItemIndex = ((slotIndex % 2) + 2) % 2;
   const savedAction = segment.items[0];
 
   if (!savedAction) {
@@ -66,10 +70,44 @@ export function useMenuState() {
     const isClipboard = currentWheel.value.kind === 'clipboard';
 
     return currentWheel.value.segments.map((segment, segmentIndex) => {
-      const selectedItemIndex = store.segmentSelection[segmentIndex] || 0;
-      const rawAction = isClipboard
-        ? resolveClipboardSlotAction(segment, segmentIndex)
-        : segment.items[selectedItemIndex];
+      const rawSelection = store.segmentSelection[segmentIndex] ?? 0;
+
+      let actionCount = 0;
+      let selectedActionIndex = 0;
+      let prevActionName = '';
+      let nextActionName = '';
+      let rawAction: Action | undefined;
+
+      if (isClipboard) {
+        actionCount = 2;
+        selectedActionIndex = ((rawSelection % 2) + 2) % 2;
+        const slot0Action = resolveClipboardSlotAction(segment, segmentIndex, 0);
+        const slot1Action = resolveClipboardSlotAction(segment, segmentIndex, 1);
+        prevActionName = selectedActionIndex === 1 ? (slot0Action?.name || '') : '';
+        nextActionName = selectedActionIndex === 0 ? (slot1Action?.name || '') : '';
+        rawAction = selectedActionIndex === 0 ? slot0Action : slot1Action;
+      } else {
+        const count = segment.items.length;
+        if (count <= 1) {
+          actionCount = count;
+          selectedActionIndex = 0;
+          prevActionName = '';
+          nextActionName = '';
+        } else if (count === 2) {
+          const idx = ((rawSelection % 2) + 2) % 2;
+          actionCount = 2;
+          selectedActionIndex = idx;
+          prevActionName = idx === 1 ? (segment.items[0]?.name || '') : '';
+          nextActionName = idx === 0 ? (segment.items[1]?.name || '') : '';
+        } else {
+          const idx = ((rawSelection % count) + count) % count;
+          actionCount = count;
+          selectedActionIndex = idx;
+          prevActionName = segment.items[(idx - 1 + count) % count]?.name || '';
+          nextActionName = segment.items[(idx + 1) % count]?.name || '';
+        }
+        rawAction = segment.items[selectedActionIndex];
+      }
 
       const action = rawAction || { name: '空', icon: '', type: 'COMMAND', command: '' };
 
@@ -103,6 +141,10 @@ export function useMenuState() {
         label: segment.label,
         icon,
         action,
+        actionCount,
+        selectedActionIndex,
+        prevActionName,
+        nextActionName,
       };
     });
   });

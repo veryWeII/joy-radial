@@ -232,6 +232,10 @@ export interface FlatSegment {
   label: string;
   icon: string;
   action: Action;
+  actionCount?: number;
+  selectedActionIndex?: number;
+  prevActionName?: string;
+  nextActionName?: string;
 }
 
 export type Segment = FlatSegment;
