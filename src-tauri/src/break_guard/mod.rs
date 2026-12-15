@@ -13,6 +13,15 @@ use tauri::{AppHandle, Emitter};
 
 pub const BREAK_GUARD_STATE_EVENT: &str = "break-guard-state";
 
+/// 键鼠停止活动 10 秒内不回撤，仍继续每秒强化
+const CURTAIN_IDLE_GRACE_SECS: u64 = 10;
+/// 幕帘满载等级（60 秒满载）
+const CURTAIN_MAX_LEVEL: u64 = 60;
+/// 消退后的低遮挡休息态下限（不完全消失直到自动解除）
+const CURTAIN_RETREAT_FLOOR: u64 = 8;
+/// 超过空闲容差后每秒消退级数（约 17 秒从满载退到低遮挡态）
+const CURTAIN_RETREAT_STEP: u64 = 3;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BreakGuardPhase {
@@ -41,6 +50,9 @@ pub struct BreakGuardStatus {
     pub max_snooze_count: u32,
     pub can_snooze: bool,
     pub curtain_intensity: f64,
+    pub curtain_level: u64,
+    pub curtain_max_level: u64,
+    pub curtain_retreating: bool,
     pub is_preview: bool,
     pub warning_sent_for_cycle: bool,
 }
@@ -54,6 +66,8 @@ pub struct BreakGuardRuntime {
     pub break_idle_seconds: u32,
     pub snooze_remaining_seconds: u32,
     pub snooze_count: u32,
+    pub curtain_level: u64,
+    pub curtain_retreating: bool,
     pub is_preview: bool,
     pub warning_sent_for_cycle: bool,
     pre_preview_phase: Option<BreakGuardPhase>,
@@ -75,6 +89,8 @@ impl BreakGuardRuntime {
             break_idle_seconds: 0,
             snooze_remaining_seconds: 0,
             snooze_count: 0,
+            curtain_level: 0,
+            curtain_retreating: false,
             is_preview: false,
             warning_sent_for_cycle: false,
             pre_preview_phase: None,
@@ -100,8 +116,31 @@ impl BreakGuardRuntime {
             max_snooze_count: self.config.max_snooze_count,
             can_snooze,
             curtain_intensity: self.config.curtain_intensity,
+            curtain_level: self.curtain_level,
+            curtain_max_level: CURTAIN_MAX_LEVEL,
+            curtain_retreating: self.curtain_retreating,
             is_preview: self.is_preview,
             warning_sent_for_cycle: self.warning_sent_for_cycle,
+        }
+    }
+
+    fn reset_curtain(&mut self) {
+        self.curtain_level = 0;
+        self.curtain_retreating = false;
+    }
+
+    fn step_curtain(&mut self) {
+        if u64::from(self.break_idle_seconds) < CURTAIN_IDLE_GRACE_SECS {
+            self.curtain_retreating = false;
+            self.curtain_level = self.curtain_level.saturating_add(1).min(CURTAIN_MAX_LEVEL);
+        } else {
+            self.curtain_retreating = true;
+            if self.curtain_level > CURTAIN_RETREAT_FLOOR {
+                self.curtain_level = self
+                    .curtain_level
+                    .saturating_sub(CURTAIN_RETREAT_STEP)
+                    .max(CURTAIN_RETREAT_FLOOR);
+            }
         }
     }
 
@@ -113,6 +152,7 @@ impl BreakGuardRuntime {
         self.break_idle_seconds = 0;
         self.snooze_remaining_seconds = 0;
         self.snooze_count = 0;
+        self.reset_curtain();
         self.warning_sent_for_cycle = false;
     }
 
@@ -192,6 +232,7 @@ fn advance_working_second(
         rt.phase = BreakGuardPhase::BreakRequired;
         rt.overtime_seconds = 0;
         rt.break_idle_seconds = 0;
+        rt.reset_curtain();
         return (WindowAction::Show, hud, true);
     }
 
@@ -258,6 +299,7 @@ fn step_state_machine(rt: &mut BreakGuardRuntime, snap: idle::IdleSnapshot) -> T
                 rt.phase = BreakGuardPhase::BreakRequired;
                 rt.overtime_seconds = 0;
                 rt.break_idle_seconds = 0;
+                rt.reset_curtain();
                 window_action = WindowAction::Show;
                 reset_break_filter = true;
             }
@@ -266,6 +308,7 @@ fn step_state_machine(rt: &mut BreakGuardRuntime, snap: idle::IdleSnapshot) -> T
             if snap.break_active {
                 rt.break_idle_seconds = 0;
                 rt.overtime_seconds = rt.overtime_seconds.saturating_add(1);
+                rt.step_curtain();
                 window_action = WindowAction::SyncMonitor;
             } else {
                 rt.break_idle_seconds = rt.break_idle_seconds.saturating_add(1);
@@ -274,6 +317,7 @@ fn step_state_machine(rt: &mut BreakGuardRuntime, snap: idle::IdleSnapshot) -> T
                     window_action = WindowAction::Hide;
                     hud_message = Some(("休息完成", "休息完成，已开启新一轮计时".to_string()));
                 } else {
+                    rt.step_curtain();
                     window_action = WindowAction::SyncMonitor;
                 }
             }
@@ -394,6 +438,7 @@ pub async fn save_break_guard_config(
 
 fn exit_preview(rt: &mut BreakGuardRuntime) -> WindowAction {
     rt.is_preview = false;
+    rt.reset_curtain();
     let restored = rt.pre_preview_phase.take().unwrap_or(if rt.config.enabled {
         BreakGuardPhase::Working
     } else {
@@ -437,6 +482,7 @@ pub async fn snooze_break_guard(app: AppHandle) -> Result<BreakGuardStatus, Stri
             rt.snooze_remaining_seconds = rt.config.snooze_minutes.saturating_mul(60);
             rt.overtime_seconds = 0;
             rt.break_idle_seconds = 0;
+            rt.reset_curtain();
             rt.phase = BreakGuardPhase::Snoozed;
             (rt.snapshot(), WindowAction::Hide)
         }
@@ -505,6 +551,7 @@ pub async fn toggle_pause_break_guard(app: AppHandle) -> Result<BreakGuardStatus
         let win_action = if rt.phase == BreakGuardPhase::ManualPaused {
             rt.phase = BreakGuardPhase::Working;
             rt.idle_seconds = 0;
+            rt.reset_curtain();
             WindowAction::None
         } else {
             let was_break = rt.phase == BreakGuardPhase::BreakRequired;
@@ -512,6 +559,7 @@ pub async fn toggle_pause_break_guard(app: AppHandle) -> Result<BreakGuardStatus
             rt.overtime_seconds = 0;
             rt.break_idle_seconds = 0;
             rt.snooze_remaining_seconds = 0;
+            rt.reset_curtain();
             if was_break && !rt.is_preview {
                 WindowAction::Hide
             } else {
@@ -538,6 +586,7 @@ pub async fn preview_break_guard_alert(app: AppHandle) -> Result<BreakGuardStatu
             rt.pre_preview_phase = Some(rt.phase);
             rt.is_preview = true;
         }
+        rt.reset_curtain();
         rt.snapshot()
     };
 

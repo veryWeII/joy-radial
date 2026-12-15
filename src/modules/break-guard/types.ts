@@ -33,6 +33,9 @@ export interface BreakGuardStatus {
   maxSnoozeCount: number
   canSnooze: boolean
   curtainIntensity: number
+  curtainLevel?: number
+  curtainMaxLevel?: number
+  curtainRetreating?: boolean
   isPreview: boolean
   warningSentForCycle: boolean
 }
@@ -63,6 +66,9 @@ export const DEFAULT_BREAK_GUARD_STATUS: BreakGuardStatus = {
   maxSnoozeCount: 3,
   canSnooze: false,
   curtainIntensity: 0.75,
+  curtainLevel: 0,
+  curtainMaxLevel: 60,
+  curtainRetreating: false,
   isPreview: false,
   warningSentForCycle: false,
 }

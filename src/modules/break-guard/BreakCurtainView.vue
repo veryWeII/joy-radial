@@ -4,18 +4,18 @@
     :class="{
       'is-visible': isCurtainActive,
       'is-pre-alert': isPreAlert,
-      'is-relaxing': isRestingIdle,
+      'is-relaxing': isRetreating,
     }"
     :style="curtainVars"
     aria-hidden="true"
   >
-    <!-- 四周独立幕帘层：满载时向中心挤压至 25% 处并附带柔和羽化，中央保留约 50%×50% 清晰窗口 -->
+    <!-- 四周独立幕帘层：0 级仅极细边框，满载时单侧重幕推进至 25%（羽化至 36%），中央严格保留约 50%×50% 清晰视窗 -->
     <div class="curtain-edge curtain-edge--top"></div>
     <div class="curtain-edge curtain-edge--bottom"></div>
     <div class="curtain-edge curtain-edge--left"></div>
     <div class="curtain-edge curtain-edge--right"></div>
 
-    <!-- 柔和径向暗角：柔化四角交界，保持中央视窗通透 -->
+    <!-- 柔和径向暗角：柔化四角交界，中央 50%×50% 视窗内保持完全透明 -->
     <div class="curtain-radial-vignette"></div>
 
     <!-- 顶部压迫幕帘条 -->
@@ -23,7 +23,7 @@
       <div class="curtain-top-hairline"></div>
     </div>
 
-    <!-- 四周呼吸警示光晕 -->
+    <!-- 四周呼吸警示光晕 + 每秒节拍脉冲边框 -->
     <div class="curtain-breathe-glow"></div>
   </div>
 </template>
@@ -40,17 +40,38 @@ import {
   type BreakGuardStatus,
 } from './types'
 
-const OVERTIME_FULL_SECONDS = 120
+type RgbTuple = [number, number, number]
+
+const DEFAULT_CURTAIN_MAX_LEVEL = 60
+const LEGACY_OVERTIME_FULL_SECONDS = 120
+const PRE_ALERT_PROGRESS = 0.08
 const EPSILON = 0.001
 
+// 强化态 4 段鲜明递进色阶：暖金黄 -> 浓琥珀橙 -> 炽烈橙红 -> 深绯红
+const ESCALATION_COLOR_STOPS: RgbTuple[] = [
+  [250, 204, 21],
+  [245, 130, 11],
+  [234, 68, 18],
+  [195, 20, 32],
+]
+
+// 消退态目标色：温和暖琥珀
+const RETREAT_AMBER_RGB: RgbTuple = [245, 168, 42]
+
 const status = ref<BreakGuardStatus>({ ...DEFAULT_BREAK_GUARD_STATUS })
+const hasBackendCurtainLevel = ref(false)
+const hasBackendCurtainRetreating = ref(false)
+
 let unlistenFn: UnlistenFn | null = null
 let isMounted = true
 
-const animatedPressure = ref(0)
-const animatedRelax = ref(0)
+const animatedProgress = ref(0)
+const animatedRetreat = ref(0)
+const animatedBeat = ref(0)
+
 let rafId: number | null = null
 let lastFrameTime = 0
+let lastCurtainLevel: number | null = null
 
 const normalizedPhase = computed(() => normalizeBreakGuardPhase(status.value.phase))
 
@@ -68,49 +89,69 @@ const isCurtainActive = computed(() => {
 
 const isPreAlertOnly = computed(() => isPreAlert.value && !status.value.isPreview)
 
-const intensityFactor = computed(() => {
-  return clampNumber(status.value.curtainIntensity, 0.1, 1)
+const isBreakRequiredActive = computed(() => {
+  return isCurtainActive.value && !isPreAlertOnly.value
 })
 
-// 超时挤压进度：120s 满载，微前倾缓动让前 30–60s 就能明显感知向内合拢
-const overtimeProgress = computed(() => {
-  const linear = clampNumber(status.value.overtimeSeconds / OVERTIME_FULL_SECONDS, 0, 1)
-  return Math.pow(linear, 0.85)
-})
-
-const overtimePressure = computed(() => {
-  if (!isCurtainActive.value) return 0
-  if (isPreAlertOnly.value) {
-    return 0.14 * intensityFactor.value
+const isRetreating = computed(() => {
+  if (!isBreakRequiredActive.value) return false
+  if (hasBackendCurtainRetreating.value) {
+    return Boolean(status.value.curtainRetreating)
   }
-  const base = 0.24 + 0.76 * overtimeProgress.value
-  return clampNumber(base * intensityFactor.value, 0.12, 1)
+  return status.value.breakIdleSeconds >= 10
 })
 
-const isRestingIdle = computed(() => {
-  return isCurtainActive.value && !isPreAlertOnly.value && status.value.breakIdleSeconds > 0
+// 不透明度缩放：让默认 0.75 也有饱满遮挡感，1.0 更厚重（范围本身不被缩水）
+const intensityScale = computed(() => {
+  const clamped = clampNumber(status.value.curtainIntensity, 0.35, 1.0)
+  return 0.82 + 0.18 * clamped
 })
 
-const relaxDuration = computed(() => {
-  return Math.min(12, Math.max(6, (status.value.breakReleaseSeconds || 45) * 0.35))
-})
-
-// 空闲缓退进度：使用 ease-out 曲线，停手即可感知幕帘舒缓退散
-const targetRelax = computed(() => {
-  if (!isRestingIdle.value) return 0
-  const linear = clampNumber(status.value.breakIdleSeconds / relaxDuration.value, 0, 1)
-  return 1 - Math.pow(1 - linear, 3)
-})
-
-const targetPressure = computed(() => {
+// 核心挤压进度：优先使用后端同步的 curtainLevel / curtainMaxLevel，缺失时回退旧字段
+const targetProgress = computed(() => {
   if (!isCurtainActive.value) return 0
-  const basePressure = overtimePressure.value
-  if (isPreAlertOnly.value || targetRelax.value <= 0) {
-    return basePressure
+  if (isPreAlertOnly.value) return PRE_ALERT_PROGRESS
+
+  if (hasBackendCurtainLevel.value) {
+    const maxLevel = Math.max(1, status.value.curtainMaxLevel ?? DEFAULT_CURTAIN_MAX_LEVEL)
+    const level = status.value.curtainLevel ?? 0
+    return clampNumber(level / maxLevel, 0, 1)
   }
-  const relaxFloor = Math.min(basePressure, 0.14 * intensityFactor.value)
-  return basePressure + (relaxFloor - basePressure) * targetRelax.value
+
+  // 旧版后端回退逻辑
+  const linear = clampNumber(status.value.overtimeSeconds / LEGACY_OVERTIME_FULL_SECONDS, 0, 1)
+  const baseProgress = Math.pow(linear, 0.85)
+  if (status.value.breakIdleSeconds > 0) {
+    const relaxDuration = Math.min(12, Math.max(6, (status.value.breakReleaseSeconds || 45) * 0.35))
+    const relaxRatio = clampNumber(status.value.breakIdleSeconds / relaxDuration, 0, 1)
+    const easedRelax = 1 - Math.pow(1 - relaxRatio, 3)
+    return baseProgress * (1 - easedRelax * 0.85)
+  }
+  return baseProgress
 })
+
+const targetRetreat = computed(() => (isRetreating.value ? 1 : 0))
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t
+}
+
+function lerpRgb(a: RgbTuple, b: RgbTuple, t: number): RgbTuple {
+  return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]
+}
+
+function sampleColorStops(t: number, stops: RgbTuple[]): RgbTuple {
+  const clamped = clampNumber(t, 0, 1)
+  const lastIdx = stops.length - 1
+  const scaled = clamped * lastIdx
+  const idx = Math.min(lastIdx - 1, Math.floor(scaled))
+  const localT = scaled - idx
+  return lerpRgb(stops[idx], stops[idx + 1], localT)
+}
+
+function formatRgb(rgb: RgbTuple): string {
+  return `${Math.round(rgb[0])}, ${Math.round(rgb[1])}, ${Math.round(rgb[2])}`
+}
 
 function stopAnimationLoop() {
   if (rafId !== null) {
@@ -129,32 +170,42 @@ function stepAnimation(now: number) {
   const dt = lastFrameTime > 0 ? clampNumber((now - lastFrameTime) / 1000, 0.001, 0.1) : 1 / 60
   lastFrameTime = now
 
-  const pTarget = targetPressure.value
-  const rTarget = targetRelax.value
+  const pTarget = targetProgress.value
+  const rTarget = targetRetreat.value
 
-  const pDiff = pTarget - animatedPressure.value
-  const rDiff = rTarget - animatedRelax.value
+  const pDiff = pTarget - animatedProgress.value
+  const rDiff = rTarget - animatedRetreat.value
 
-  // 压迫加剧时阻尼适中，空闲缓退时更柔和流畅
-  const pLambda = pDiff >= 0 ? 3.2 : 1.9
-  const rLambda = rDiff >= 0 ? 2.2 : 4.2
+  // 强化推进利落 (6.5)，消退柔和 (2.6)，节拍脉冲快速衰减 (5.5)
+  const pLambda = pDiff >= 0 ? 6.5 : 2.6
+  const rLambda = rDiff >= 0 ? 2.6 : 5.0
+  const bLambda = 5.5
 
   const nextP =
     Math.abs(pDiff) <= EPSILON
       ? pTarget
-      : animatedPressure.value + pDiff * (1 - Math.exp(-pLambda * dt))
+      : animatedProgress.value + pDiff * (1 - Math.exp(-pLambda * dt))
 
   const nextR =
     Math.abs(rDiff) <= EPSILON
       ? rTarget
-      : animatedRelax.value + rDiff * (1 - Math.exp(-rLambda * dt))
+      : animatedRetreat.value + rDiff * (1 - Math.exp(-rLambda * dt))
 
-  animatedPressure.value = nextP
-  animatedRelax.value = nextR
+  const nextB =
+    animatedBeat.value <= EPSILON ? 0 : animatedBeat.value * Math.exp(-bLambda * dt)
 
-  if (Math.abs(pTarget - nextP) <= EPSILON && Math.abs(rTarget - nextR) <= EPSILON) {
-    animatedPressure.value = pTarget
-    animatedRelax.value = rTarget
+  animatedProgress.value = nextP
+  animatedRetreat.value = nextR
+  animatedBeat.value = nextB
+
+  if (
+    Math.abs(pTarget - nextP) <= EPSILON &&
+    Math.abs(rTarget - nextR) <= EPSILON &&
+    nextB <= EPSILON
+  ) {
+    animatedProgress.value = pTarget
+    animatedRetreat.value = rTarget
+    animatedBeat.value = 0
     stopAnimationLoop()
     return
   }
@@ -165,8 +216,9 @@ function stepAnimation(now: number) {
 function ensureAnimationLoop() {
   if (!isMounted || rafId !== null) return
   if (
-    Math.abs(targetPressure.value - animatedPressure.value) <= EPSILON &&
-    Math.abs(targetRelax.value - animatedRelax.value) <= EPSILON
+    Math.abs(targetProgress.value - animatedProgress.value) <= EPSILON &&
+    Math.abs(targetRetreat.value - animatedRetreat.value) <= EPSILON &&
+    animatedBeat.value <= EPSILON
   ) {
     return
   }
@@ -174,72 +226,148 @@ function ensureAnimationLoop() {
   rafId = requestAnimationFrame(stepAnimation)
 }
 
-watch([targetPressure, targetRelax], () => {
+watch([targetProgress, targetRetreat], () => {
   ensureAnimationLoop()
 })
 
-const glowRgb = computed(() => {
-  const baseTone = isPreAlertOnly.value ? 0 : overtimeProgress.value
-  const relax = clampNumber(animatedRelax.value, 0, 1)
-  // 空闲缓退时将警示红回调至温和琥珀色，提供即时减压反馈
-  const alertTone = clampNumber(baseTone * (1 - relax * 0.88), 0, 1)
+// 监听 curtainLevel 严格递增：在 break_required 且非消退态时每秒触发一次强化节拍脉冲
+watch(
+  () => status.value.curtainLevel,
+  (newLevel) => {
+    if (!hasBackendCurtainLevel.value || typeof newLevel !== 'number' || !Number.isFinite(newLevel)) {
+      return
+    }
+    if (
+      isBreakRequiredActive.value &&
+      !isRetreating.value &&
+      lastCurtainLevel !== null &&
+      newLevel > lastCurtainLevel
+    ) {
+      animatedBeat.value = 1
+      ensureAnimationLoop()
+    }
+    lastCurtainLevel = newLevel
+  },
+)
 
-  // 从琥珀金 (245, 158, 11) 平滑过渡到警示赤红 (220, 38, 38)
-  let r = 245 + (220 - 245) * alertTone
-  let g = 158 + (38 - 158) * alertTone
-  let b = 11 + (38 - 11) * alertTone
-
-  // 深度空闲态微调至更温润的暖琥珀 (246, 182, 76)
-  if (relax > 0.01) {
-    const warmBlend = relax * 0.45
-    r += (246 - r) * warmBlend
-    g += (182 - g) * warmBlend
-    b += (76 - b) * warmBlend
+// 退出激活态时重置基线，确保下次进入 0 -> 1 首秒即可触发脉冲
+watch(isCurtainActive, (active) => {
+  if (!active) {
+    lastCurtainLevel = 0
+    animatedBeat.value = 0
   }
+})
 
-  return `${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}`
+// 4 段警示色随 progress 明显变深变红，消退态平滑插值回温和暖琥珀
+const glowRgbTuple = computed<RgbTuple>(() => {
+  const p = isPreAlertOnly.value ? 0 : clampNumber(animatedProgress.value, 0, 1)
+  const retreat = clampNumber(animatedRetreat.value, 0, 1)
+  const escalated = sampleColorStops(p, ESCALATION_COLOR_STOPS)
+  if (retreat <= 0.001) return escalated
+  return lerpRgb(escalated, RETREAT_AMBER_RGB, retreat * 0.9)
+})
+
+// 暗幕底色同步加深变暗红（避免深色终端背景上纯黑幕帘看不出变厚）
+const baseCurtainRgbTuple = computed<RgbTuple>(() => {
+  const p = isPreAlertOnly.value ? 0 : clampNumber(animatedProgress.value, 0, 1)
+  const retreat = clampNumber(animatedRetreat.value, 0, 1)
+  const startBase: RgbTuple = [24, 16, 10]
+  const fullBase: RgbTuple = [46, 6, 12]
+  const retreatBase: RgbTuple = [26, 17, 10]
+  const escalated = lerpRgb(startBase, fullBase, p)
+  return retreat <= 0.001 ? escalated : lerpRgb(escalated, retreatBase, retreat * 0.85)
 })
 
 const curtainVars = computed<Record<string, string>>(() => {
-  const p = clampNumber(animatedPressure.value, 0, 1)
-  const relax = clampNumber(animatedRelax.value, 0, 1)
-  const alertTone = isPreAlertOnly.value ? 0 : overtimeProgress.value * (1 - relax * 0.85)
+  const p = clampNumber(animatedProgress.value, 0, 1)
+  const retreat = clampNumber(animatedRetreat.value, 0, 1)
+  const beat = isRetreating.value ? 0 : clampNumber(animatedBeat.value, 0, 1)
+  const scale = intensityScale.value
 
-  // 满载 (p = 1) 时：单侧幕帘延伸至 37%，重度暗幕覆盖至 25%（对应幕帘内部 67.6% 位置），
-  // 25%–37% 为柔和羽化过渡，屏幕中央保留约 50%×50%（25% 面积）的清晰可视窗口。
-  const edgeReach = 7 + p * 30
-  const solidDepth = p * 25
-  const solidStopPct = clampNumber((solidDepth / edgeReach) * 100, 8, 72)
+  // 范围递进（不受 curtainIntensity 缩水）：
+  // 0 级：单侧重幕 2%，总羽化 7%
+  // 1.0 满载：单侧重幕严格 25%，总羽化 36%，中央清晰视窗严格保留 50%×50%（25% 面积）
+  const solidDepth = 2 + p * 23
+  const edgeReach = 7 + p * 29
+  const solidStopPct = clampNumber((solidDepth / edgeReach) * 100, 15, 72)
 
-  const edgeAlpha = 0.24 + p * 0.72
-  const coreAlpha = 0.06 + p * 0.76
-  const featherAlpha = 0.02 + p * 0.26
-  const radialEdgeAlpha = 0.08 + p * 0.48
+  // 不透明度大跨度递进：暗幕主体 0.14 -> 0.92 * scale，中段过渡 0.04 -> 0.58 * scale
+  const edgeAlpha = lerp(0.14, 0.92 * scale, p)
+  const coreAlpha = lerp(0.04, 0.58 * scale, p)
+  const featherAlpha = lerp(0.015, 0.26 * scale, p)
+  const radialEdgeAlpha = lerp(0.04, 0.54 * scale, p)
 
-  const topBarHeight = Math.round(14 + p * 34)
-  const topBarAlpha = 0.56 + p * 0.36
-  const glowSpread = Math.round(28 + p * 92)
-  const glowAlpha = (0.12 + p * 0.38) * (1 - relax * 0.22)
-  const hairlineAlpha = (0.3 + p * 0.6) * (1 - relax * 0.25)
-  const pulseDuration = 3.8 - alertTone * 1.6 + relax * 2.2
+  // 彩色警示边缘叠加层：深色背景下清晰凸显颜色与厚度递进，并承接每秒节拍脉冲
+  const tintEdgeAlpha = clampNumber(
+    (lerp(0.06, 0.34 * scale, p) + beat * 0.14) * (1 - retreat * 0.32),
+    0,
+    0.58,
+  )
+  const tintCoreAlpha = clampNumber(
+    (lerp(0.02, 0.16 * scale, p) + beat * 0.06) * (1 - retreat * 0.32),
+    0,
+    0.3,
+  )
+
+  const topBarHeight = Math.round(10 + p * 36)
+  const topBarAlpha = lerp(0.32, 0.92 * scale, p)
+
+  // 边缘光晕与边框高亮：叠加每秒节拍脉冲 beatBoost
+  const glowSpread = Math.round(20 + p * 98 + beat * 34)
+  const glowAlpha = clampNumber(
+    (lerp(0.1, 0.48 * scale, p) + beat * 0.26) * (1 - retreat * 0.28),
+    0,
+    0.82,
+  )
+  const borderAlpha = clampNumber(
+    (lerp(0.24, 0.72, p) + beat * 0.34) * (1 - retreat * 0.3),
+    0,
+    1,
+  )
+  const hairlineAlpha = clampNumber(
+    (lerp(0.26, 0.88, p) + beat * 0.24) * (1 - retreat * 0.3),
+    0,
+    1,
+  )
+
+  // 呼吸周期：随进度加快以强化紧迫感，消退态显著放慢以舒缓压力
+  const pulseDuration = 3.6 - p * 1.8 + retreat * 2.4
+
+  const midBaseRgb: RgbTuple = [
+    Math.min(255, baseCurtainRgbTuple.value[0] + 10),
+    Math.min(255, baseCurtainRgbTuple.value[1] + 4),
+    Math.min(255, baseCurtainRgbTuple.value[2] + 4),
+  ]
 
   return {
     '--curtain-opacity': isCurtainActive.value ? '1' : '0',
     '--curtain-reach': `${edgeReach.toFixed(2)}%`,
     '--curtain-solid-stop': `${solidStopPct.toFixed(2)}%`,
+    '--curtain-base-rgb': formatRgb(baseCurtainRgbTuple.value),
+    '--curtain-mid-rgb': formatRgb(midBaseRgb),
     '--curtain-edge-alpha': edgeAlpha.toFixed(3),
     '--curtain-core-alpha': coreAlpha.toFixed(3),
     '--curtain-feather-alpha': featherAlpha.toFixed(3),
+    '--curtain-tint-edge-alpha': tintEdgeAlpha.toFixed(3),
+    '--curtain-tint-core-alpha': tintCoreAlpha.toFixed(3),
     '--curtain-radial-alpha': radialEdgeAlpha.toFixed(3),
     '--curtain-top-bar-height': `${topBarHeight}px`,
     '--curtain-top-bar-alpha': topBarAlpha.toFixed(3),
-    '--curtain-glow-rgb': glowRgb.value,
+    '--curtain-glow-rgb': formatRgb(glowRgbTuple.value),
     '--curtain-glow-spread': `${glowSpread}px`,
     '--curtain-glow-alpha': glowAlpha.toFixed(3),
+    '--curtain-border-alpha': borderAlpha.toFixed(3),
     '--curtain-hairline-alpha': hairlineAlpha.toFixed(3),
     '--curtain-pulse-duration': `${pulseDuration.toFixed(2)}s`,
   }
 })
+
+function applyIncomingStatus(payload: BreakGuardStatus) {
+  hasBackendCurtainLevel.value =
+    typeof payload.curtainLevel === 'number' && Number.isFinite(payload.curtainLevel)
+  hasBackendCurtainRetreating.value = typeof payload.curtainRetreating === 'boolean'
+  status.value = { ...DEFAULT_BREAK_GUARD_STATUS, ...payload }
+}
 
 onMounted(async () => {
   isMounted = true
@@ -249,7 +377,7 @@ onMounted(async () => {
     const unlisten = await listen<BreakGuardStatus>('break-guard-state', (event) => {
       if (event.payload) {
         receivedEvent = true
-        status.value = { ...DEFAULT_BREAK_GUARD_STATUS, ...event.payload }
+        applyIncomingStatus(event.payload)
       }
     })
     if (!isMounted) {
@@ -264,7 +392,7 @@ onMounted(async () => {
   try {
     const initial = await invoke<BreakGuardStatus>('get_break_guard_status')
     if (isMounted && initial && !receivedEvent) {
-      status.value = { ...DEFAULT_BREAK_GUARD_STATUS, ...initial }
+      applyIncomingStatus(initial)
     }
   } catch (error) {
     console.error('[BreakCurtainView] Failed to fetch initial status:', error)
@@ -297,7 +425,7 @@ onUnmounted(() => {
   transition: opacity 0.65s ease-out;
 }
 
-/* 四周独立幕帘层：由 rAF 驱动 CSS 变量实现 60fps 平滑挤压与退回 */
+/* 四周独立幕帘层：暗红/黑红底幕 + 彩色警示边缘双层叠加，由 rAF 驱动 60fps 平滑递进 */
 .curtain-edge {
   position: absolute;
   pointer-events: none;
@@ -308,73 +436,109 @@ onUnmounted(() => {
   top: 0;
   left: 0;
   right: 0;
-  height: var(--curtain-reach, 12%);
-  background: linear-gradient(
-    to bottom,
-    rgba(8, 6, 10, var(--curtain-edge-alpha, 0.35)) 0%,
-    rgba(14, 9, 13, var(--curtain-core-alpha, 0.2)) var(--curtain-solid-stop, 20%),
-    rgba(22, 11, 15, var(--curtain-feather-alpha, 0.08))
-      calc(var(--curtain-solid-stop, 20%) + (100% - var(--curtain-solid-stop, 20%)) * 0.45),
-    transparent 100%
-  );
+  height: var(--curtain-reach, 7%);
+  background:
+    linear-gradient(
+      to bottom,
+      rgba(var(--curtain-glow-rgb, 250, 204, 21), var(--curtain-tint-edge-alpha, 0.08)) 0%,
+      rgba(var(--curtain-glow-rgb, 250, 204, 21), var(--curtain-tint-core-alpha, 0.03))
+        var(--curtain-solid-stop, 28%),
+      transparent 100%
+    ),
+    linear-gradient(
+      to bottom,
+      rgba(var(--curtain-base-rgb, 24, 16, 10), var(--curtain-edge-alpha, 0.14)) 0%,
+      rgba(var(--curtain-mid-rgb, 34, 20, 14), var(--curtain-core-alpha, 0.04))
+        var(--curtain-solid-stop, 28%),
+      rgba(var(--curtain-mid-rgb, 34, 20, 14), var(--curtain-feather-alpha, 0.015))
+        calc(var(--curtain-solid-stop, 28%) + (100% - var(--curtain-solid-stop, 28%)) * 0.48),
+      transparent 100%
+    );
 }
 
 .curtain-edge--bottom {
   bottom: 0;
   left: 0;
   right: 0;
-  height: var(--curtain-reach, 12%);
-  background: linear-gradient(
-    to top,
-    rgba(8, 6, 10, var(--curtain-edge-alpha, 0.35)) 0%,
-    rgba(14, 9, 13, var(--curtain-core-alpha, 0.2)) var(--curtain-solid-stop, 20%),
-    rgba(22, 11, 15, var(--curtain-feather-alpha, 0.08))
-      calc(var(--curtain-solid-stop, 20%) + (100% - var(--curtain-solid-stop, 20%)) * 0.45),
-    transparent 100%
-  );
+  height: var(--curtain-reach, 7%);
+  background:
+    linear-gradient(
+      to top,
+      rgba(var(--curtain-glow-rgb, 250, 204, 21), var(--curtain-tint-edge-alpha, 0.08)) 0%,
+      rgba(var(--curtain-glow-rgb, 250, 204, 21), var(--curtain-tint-core-alpha, 0.03))
+        var(--curtain-solid-stop, 28%),
+      transparent 100%
+    ),
+    linear-gradient(
+      to top,
+      rgba(var(--curtain-base-rgb, 24, 16, 10), var(--curtain-edge-alpha, 0.14)) 0%,
+      rgba(var(--curtain-mid-rgb, 34, 20, 14), var(--curtain-core-alpha, 0.04))
+        var(--curtain-solid-stop, 28%),
+      rgba(var(--curtain-mid-rgb, 34, 20, 14), var(--curtain-feather-alpha, 0.015))
+        calc(var(--curtain-solid-stop, 28%) + (100% - var(--curtain-solid-stop, 28%)) * 0.48),
+      transparent 100%
+    );
 }
 
 .curtain-edge--left {
   top: 0;
   bottom: 0;
   left: 0;
-  width: var(--curtain-reach, 12%);
-  background: linear-gradient(
-    to right,
-    rgba(8, 6, 10, var(--curtain-edge-alpha, 0.35)) 0%,
-    rgba(14, 9, 13, var(--curtain-core-alpha, 0.2)) var(--curtain-solid-stop, 20%),
-    rgba(22, 11, 15, var(--curtain-feather-alpha, 0.08))
-      calc(var(--curtain-solid-stop, 20%) + (100% - var(--curtain-solid-stop, 20%)) * 0.45),
-    transparent 100%
-  );
+  width: var(--curtain-reach, 7%);
+  background:
+    linear-gradient(
+      to right,
+      rgba(var(--curtain-glow-rgb, 250, 204, 21), var(--curtain-tint-edge-alpha, 0.08)) 0%,
+      rgba(var(--curtain-glow-rgb, 250, 204, 21), var(--curtain-tint-core-alpha, 0.03))
+        var(--curtain-solid-stop, 28%),
+      transparent 100%
+    ),
+    linear-gradient(
+      to right,
+      rgba(var(--curtain-base-rgb, 24, 16, 10), var(--curtain-edge-alpha, 0.14)) 0%,
+      rgba(var(--curtain-mid-rgb, 34, 20, 14), var(--curtain-core-alpha, 0.04))
+        var(--curtain-solid-stop, 28%),
+      rgba(var(--curtain-mid-rgb, 34, 20, 14), var(--curtain-feather-alpha, 0.015))
+        calc(var(--curtain-solid-stop, 28%) + (100% - var(--curtain-solid-stop, 28%)) * 0.48),
+      transparent 100%
+    );
 }
 
 .curtain-edge--right {
   top: 0;
   bottom: 0;
   right: 0;
-  width: var(--curtain-reach, 12%);
-  background: linear-gradient(
-    to left,
-    rgba(8, 6, 10, var(--curtain-edge-alpha, 0.35)) 0%,
-    rgba(14, 9, 13, var(--curtain-core-alpha, 0.2)) var(--curtain-solid-stop, 20%),
-    rgba(22, 11, 15, var(--curtain-feather-alpha, 0.08))
-      calc(var(--curtain-solid-stop, 20%) + (100% - var(--curtain-solid-stop, 20%)) * 0.45),
-    transparent 100%
-  );
+  width: var(--curtain-reach, 7%);
+  background:
+    linear-gradient(
+      to left,
+      rgba(var(--curtain-glow-rgb, 250, 204, 21), var(--curtain-tint-edge-alpha, 0.08)) 0%,
+      rgba(var(--curtain-glow-rgb, 250, 204, 21), var(--curtain-tint-core-alpha, 0.03))
+        var(--curtain-solid-stop, 28%),
+      transparent 100%
+    ),
+    linear-gradient(
+      to left,
+      rgba(var(--curtain-base-rgb, 24, 16, 10), var(--curtain-edge-alpha, 0.14)) 0%,
+      rgba(var(--curtain-mid-rgb, 34, 20, 14), var(--curtain-core-alpha, 0.04))
+        var(--curtain-solid-stop, 28%),
+      rgba(var(--curtain-mid-rgb, 34, 20, 14), var(--curtain-feather-alpha, 0.015))
+        calc(var(--curtain-solid-stop, 28%) + (100% - var(--curtain-solid-stop, 28%)) * 0.48),
+      transparent 100%
+    );
 }
 
-/* 径向暗角：柔化四侧交界，中央视窗内保持完全透明 */
+/* 径向暗角：柔化四侧交界，中央 50%×50% 视窗内保持完全透明 */
 .curtain-radial-vignette {
   position: absolute;
   inset: 0;
   pointer-events: none;
   background: radial-gradient(
-    ellipse 52% 52% at 50% 50%,
+    ellipse 50% 50% at 50% 50%,
     transparent 0%,
-    transparent 52%,
-    rgba(16, 8, 12, calc(var(--curtain-radial-alpha, 0.2) * 0.45)) 78%,
-    rgba(8, 5, 9, var(--curtain-radial-alpha, 0.2)) 100%
+    transparent 50%,
+    rgba(var(--curtain-mid-rgb, 34, 20, 14), calc(var(--curtain-radial-alpha, 0.12) * 0.48)) 76%,
+    rgba(var(--curtain-base-rgb, 24, 16, 10), var(--curtain-radial-alpha, 0.12)) 100%
   );
 }
 
@@ -384,15 +548,16 @@ onUnmounted(() => {
   top: 0;
   left: 0;
   right: 0;
-  height: var(--curtain-top-bar-height, 26px);
+  height: var(--curtain-top-bar-height, 14px);
   pointer-events: none;
   background: linear-gradient(
     to bottom,
-    rgba(14, 8, 11, var(--curtain-top-bar-alpha, 0.8)) 0%,
-    rgba(28, 12, 14, calc(var(--curtain-top-bar-alpha, 0.8) * 0.62)) 68%,
-    rgba(var(--curtain-glow-rgb, 245, 158, 11), 0.14) 100%
+    rgba(var(--curtain-base-rgb, 24, 16, 10), var(--curtain-top-bar-alpha, 0.5)) 0%,
+    rgba(var(--curtain-mid-rgb, 34, 20, 14), calc(var(--curtain-top-bar-alpha, 0.5) * 0.65)) 66%,
+    rgba(var(--curtain-glow-rgb, 250, 204, 21), calc(var(--curtain-tint-edge-alpha, 0.14) * 0.9))
+      100%
   );
-  box-shadow: 0 10px 28px rgba(10, 6, 8, 0.42);
+  box-shadow: 0 10px 28px rgba(10, 4, 6, 0.42);
 }
 
 .curtain-top-hairline {
@@ -400,27 +565,28 @@ onUnmounted(() => {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 1.5px;
+  height: 2px;
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(var(--curtain-glow-rgb, 245, 158, 11), var(--curtain-hairline-alpha, 0.55)) 20%,
-    rgba(var(--curtain-glow-rgb, 245, 158, 11), 0.92) 50%,
-    rgba(var(--curtain-glow-rgb, 245, 158, 11), var(--curtain-hairline-alpha, 0.55)) 80%,
+    rgba(var(--curtain-glow-rgb, 250, 204, 21), var(--curtain-hairline-alpha, 0.55)) 18%,
+    rgba(var(--curtain-glow-rgb, 250, 204, 21), 0.96) 50%,
+    rgba(var(--curtain-glow-rgb, 250, 204, 21), var(--curtain-hairline-alpha, 0.55)) 82%,
     transparent 100%
   );
-  box-shadow: 0 0 14px rgba(var(--curtain-glow-rgb, 245, 158, 11), 0.45);
+  box-shadow: 0 0 16px rgba(var(--curtain-glow-rgb, 250, 204, 21), var(--curtain-border-alpha, 0.45));
 }
 
-/* 四周呼吸警示红/琥珀色光晕 */
+/* 四周呼吸警示光晕 + 节拍强化内发光 */
 .curtain-breathe-glow {
   position: absolute;
   inset: 0;
   pointer-events: none;
   box-shadow:
-    inset 0 0 var(--curtain-glow-spread, 52px)
-      rgba(var(--curtain-glow-rgb, 245, 158, 11), var(--curtain-glow-alpha, 0.25)),
-    inset 0 0 4px rgba(var(--curtain-glow-rgb, 245, 158, 11), 0.42);
+    inset 0 0 var(--curtain-glow-spread, 36px)
+      rgba(var(--curtain-glow-rgb, 250, 204, 21), var(--curtain-glow-alpha, 0.2)),
+    inset 0 0 6px
+      rgba(var(--curtain-glow-rgb, 250, 204, 21), var(--curtain-border-alpha, 0.4));
   animation: curtain-breathe var(--curtain-pulse-duration, 3.2s) ease-in-out infinite;
 }
 
@@ -432,7 +598,7 @@ onUnmounted(() => {
 @keyframes curtain-breathe {
   0%,
   100% {
-    opacity: 0.52;
+    opacity: 0.58;
   }
   50% {
     opacity: 1;

@@ -108,8 +108,11 @@
               min="1"
               max="480"
               step="1"
-              :value="config.workMinutes"
-              @change="updateNumberField('workMinutes', ($event.target as HTMLInputElement).value, 1, 480)"
+              :value="drafts.workMinutes"
+              @focus="onNumberFocus('workMinutes')"
+              @input="onNumberInput('workMinutes', $event)"
+              @blur="commitNumberField('workMinutes', 1, 480, $event)"
+              @keydown.enter="($event.target as HTMLInputElement).blur()"
             />
             <span class="unit-text">分钟</span>
           </div>
@@ -124,7 +127,7 @@
         />
         <div class="range-labels">
           <span>1 分钟</span>
-          <span>30 分钟</span>
+          <span>当前 {{ config.workMinutes }} 分钟</span>
           <span>480 分钟</span>
         </div>
       </div>
@@ -143,8 +146,11 @@
               min="0"
               :max="maxWarningSeconds"
               step="5"
-              :value="config.warningSeconds"
-              @change="updateNumberField('warningSeconds', ($event.target as HTMLInputElement).value, 0, maxWarningSeconds)"
+              :value="drafts.warningSeconds"
+              @focus="onNumberFocus('warningSeconds')"
+              @input="onNumberInput('warningSeconds', $event)"
+              @blur="commitNumberField('warningSeconds', 0, maxWarningSeconds, $event)"
+              @keydown.enter="($event.target as HTMLInputElement).blur()"
             />
             <span class="unit-text">秒</span>
           </div>
@@ -159,7 +165,7 @@
         />
         <div class="range-labels">
           <span>0 秒</span>
-          <span>60 秒</span>
+          <span>当前 {{ config.warningSeconds }} 秒</span>
           <span>{{ maxWarningSeconds }} 秒</span>
         </div>
       </div>
@@ -178,8 +184,11 @@
               min="1"
               max="600"
               step="5"
-              :value="config.pauseIdleSeconds"
-              @change="updateNumberField('pauseIdleSeconds', ($event.target as HTMLInputElement).value, 1, 600)"
+              :value="drafts.pauseIdleSeconds"
+              @focus="onNumberFocus('pauseIdleSeconds')"
+              @input="onNumberInput('pauseIdleSeconds', $event)"
+              @blur="commitNumberField('pauseIdleSeconds', 1, 600, $event)"
+              @keydown.enter="($event.target as HTMLInputElement).blur()"
             />
             <span class="unit-text">秒</span>
           </div>
@@ -197,8 +206,11 @@
               :min="config.pauseIdleSeconds"
               max="1800"
               step="5"
-              :value="config.rollbackIdleSeconds"
-              @change="updateNumberField('rollbackIdleSeconds', ($event.target as HTMLInputElement).value, config.pauseIdleSeconds, 1800)"
+              :value="drafts.rollbackIdleSeconds"
+              @focus="onNumberFocus('rollbackIdleSeconds')"
+              @input="onNumberInput('rollbackIdleSeconds', $event)"
+              @blur="commitNumberField('rollbackIdleSeconds', config.pauseIdleSeconds, 1800, $event)"
+              @keydown.enter="($event.target as HTMLInputElement).blur()"
             />
             <span class="unit-text">秒</span>
           </div>
@@ -216,14 +228,17 @@
               min="1"
               max="1800"
               step="5"
-              :value="config.breakReleaseSeconds"
-              @change="updateNumberField('breakReleaseSeconds', ($event.target as HTMLInputElement).value, 1, 1800)"
+              :value="drafts.breakReleaseSeconds"
+              @focus="onNumberFocus('breakReleaseSeconds')"
+              @input="onNumberInput('breakReleaseSeconds', $event)"
+              @blur="commitNumberField('breakReleaseSeconds', 1, 1800, $event)"
+              @keydown.enter="($event.target as HTMLInputElement).blur()"
             />
             <span class="unit-text">秒</span>
           </div>
         </label>
 
-        <label class="param-card">
+        <div class="param-card">
           <div class="param-copy">
             <strong>延后分钟与次数</strong>
             <small>每次点击「延后」推迟的时长以及单轮允许延后的最大次数。</small>
@@ -236,8 +251,11 @@
                 min="1"
                 max="30"
                 step="1"
-                :value="config.snoozeMinutes"
-                @change="updateNumberField('snoozeMinutes', ($event.target as HTMLInputElement).value, 1, 30)"
+                :value="drafts.snoozeMinutes"
+                @focus="onNumberFocus('snoozeMinutes')"
+                @input="onNumberInput('snoozeMinutes', $event)"
+                @blur="commitNumberField('snoozeMinutes', 1, 30, $event)"
+                @keydown.enter="($event.target as HTMLInputElement).blur()"
               />
               <span class="unit-text">分</span>
             </div>
@@ -248,13 +266,16 @@
                 min="0"
                 max="10"
                 step="1"
-                :value="config.maxSnoozeCount"
-                @change="updateNumberField('maxSnoozeCount', ($event.target as HTMLInputElement).value, 0, 10)"
+                :value="drafts.maxSnoozeCount"
+                @focus="onNumberFocus('maxSnoozeCount')"
+                @input="onNumberInput('maxSnoozeCount', $event)"
+                @blur="commitNumberField('maxSnoozeCount', 0, 10, $event)"
+                @keydown.enter="($event.target as HTMLInputElement).blur()"
               />
               <span class="unit-text">次</span>
             </div>
           </div>
-        </label>
+        </div>
       </div>
 
       <!-- 幕帘压迫强度滑块 -->
@@ -285,7 +306,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { Clock, Eye, Pause, Play, RotateCcw, Timer } from '@lucide/vue'
@@ -301,7 +322,7 @@ import {
   type BreakGuardStatus,
 } from './types'
 
-type NumericConfigKey =
+type NumberFieldKey =
   | 'workMinutes'
   | 'warningSeconds'
   | 'pauseIdleSeconds'
@@ -310,8 +331,28 @@ type NumericConfigKey =
   | 'snoozeMinutes'
   | 'maxSnoozeCount'
 
+const NUMBER_FIELD_KEYS: NumberFieldKey[] = [
+  'workMinutes',
+  'warningSeconds',
+  'pauseIdleSeconds',
+  'rollbackIdleSeconds',
+  'breakReleaseSeconds',
+  'snoozeMinutes',
+  'maxSnoozeCount',
+]
+
 const config = ref<BreakGuardConfig>({ ...DEFAULT_BREAK_GUARD_CONFIG })
 const status = ref<BreakGuardStatus>({ ...DEFAULT_BREAK_GUARD_STATUS })
+const drafts = reactive<Record<NumberFieldKey, string>>({
+  workMinutes: String(DEFAULT_BREAK_GUARD_CONFIG.workMinutes),
+  warningSeconds: String(DEFAULT_BREAK_GUARD_CONFIG.warningSeconds),
+  pauseIdleSeconds: String(DEFAULT_BREAK_GUARD_CONFIG.pauseIdleSeconds),
+  rollbackIdleSeconds: String(DEFAULT_BREAK_GUARD_CONFIG.rollbackIdleSeconds),
+  breakReleaseSeconds: String(DEFAULT_BREAK_GUARD_CONFIG.breakReleaseSeconds),
+  snoozeMinutes: String(DEFAULT_BREAK_GUARD_CONFIG.snoozeMinutes),
+  maxSnoozeCount: String(DEFAULT_BREAK_GUARD_CONFIG.maxSnoozeCount),
+})
+const editingField = ref<NumberFieldKey | null>(null)
 const isSaving = ref(false)
 const saveError = ref(false)
 const saveBadge = ref('')
@@ -390,8 +431,17 @@ function setSaveFeedback(text: string, isError: boolean) {
   }
 }
 
+function syncDraftsFromConfig(forceAll = false) {
+  for (const key of NUMBER_FIELD_KEYS) {
+    if (forceAll || editingField.value !== key) {
+      drafts[key] = String(config.value[key])
+    }
+  }
+}
+
 async function persistConfigNow() {
   sanitizeLocalConfig()
+  syncDraftsFromConfig()
   isSaving.value = true
   try {
     const next = await invoke<BreakGuardStatus>('save_break_guard_config', {
@@ -429,18 +479,57 @@ function handleToggleEnabled(checked: boolean) {
   schedulePersistConfig(true)
 }
 
-function applyFieldValue(key: NumericConfigKey, value: number) {
+function applyFieldValue(key: NumberFieldKey, value: number) {
   config.value[key] = value
   sanitizeLocalConfig()
+  syncDraftsFromConfig()
 }
 
-function updateNumberField(key: NumericConfigKey, raw: string, min: number, max: number) {
-  const parsed = Math.round(Number(raw))
-  applyFieldValue(key, clampNumber(parsed, min, max))
-  schedulePersistConfig(true)
+function onNumberFocus(key: NumberFieldKey) {
+  editingField.value = key
 }
 
-function updateRangeField(key: NumericConfigKey, raw: string, min: number, max: number) {
+function onNumberInput(key: NumberFieldKey, event: Event) {
+  editingField.value = key
+  drafts[key] = (event.target as HTMLInputElement).value
+}
+
+function commitNumberField(
+  key: NumberFieldKey,
+  min: number,
+  max: number,
+  event?: FocusEvent,
+) {
+  if (editingField.value === key) {
+    editingField.value = null
+  }
+  const raw = drafts[key].trim()
+  if (raw === '') {
+    drafts[key] = String(config.value[key])
+    if (event?.target instanceof HTMLInputElement) {
+      event.target.value = drafts[key]
+    }
+    return
+  }
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed)) {
+    drafts[key] = String(config.value[key])
+    if (event?.target instanceof HTMLInputElement) {
+      event.target.value = drafts[key]
+    }
+    return
+  }
+  const prevValue = config.value[key]
+  applyFieldValue(key, clampNumber(Math.round(parsed), min, max))
+  if (event?.target instanceof HTMLInputElement) {
+    event.target.value = drafts[key]
+  }
+  if (config.value[key] !== prevValue) {
+    schedulePersistConfig(true)
+  }
+}
+
+function updateRangeField(key: NumberFieldKey, raw: string, min: number, max: number) {
   const parsed = Math.round(Number(raw))
   applyFieldValue(key, clampNumber(parsed, min, max))
   schedulePersistConfig(false)
@@ -508,6 +597,7 @@ onMounted(async () => {
     if (isMounted && loadedConfig) {
       config.value = { ...DEFAULT_BREAK_GUARD_CONFIG, ...loadedConfig }
       sanitizeLocalConfig()
+      syncDraftsFromConfig()
     }
     if (isMounted && loadedStatus && !receivedEvent) {
       status.value = { ...DEFAULT_BREAK_GUARD_STATUS, ...loadedStatus }
