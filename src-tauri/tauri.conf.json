@@ -17,7 +17,7 @@
         "width": 980,
         "height": 720,
         "resizable": true,
-        "visible": true,
+        "visible": false,
         "url": "index.html"
       },
       {
@@ -61,6 +61,19 @@
       "icons/128x128@2x.png",
       "icons/icon.ico",
       "icons/icon.png"
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "languages": ["SimpChinese"],
+        "displayLanguageSelector": false
+      },
+      "wix": {
+        "language": {
+          "zh-CN": {
+            "localePath": "./wix/zh-CN.wxl"
+          }
+        }
+      }
+    }
   }
 }

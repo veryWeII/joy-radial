@@ -3,14 +3,19 @@ import { listen } from '@tauri-apps/api/event';
 import type { IElectronAPI } from '../electron-api';
 import type {
   AppConfig,
+  AppRuntimeStatus,
   CachedIconItem,
   ConfigUpdatedPayload,
   ImportedIconResult,
   PathSelectionMode,
   RadialBackend,
+  RuntimeStatus,
   SaveConfigOptions,
+  SaveConfigResult,
   StartMenuApp,
 } from '../types';
+
+export type { AppRuntimeStatus, RuntimeStatus, SaveConfigResult };
 
 const joystickCallbacks = new Set<(event: unknown) => void>();
 const resetCallbacks = new Set<(payload?: { targetWheelKind?: string; quickCycle?: boolean }) => void>();
@@ -86,7 +91,7 @@ export const tauriAPI: IElectronAPI = {
     return await invoke<AppConfig | null>('get_config');
   },
   getRuntimeStatus: async () => {
-    return await invoke('get_runtime_status');
+    return await invoke<AppRuntimeStatus>('get_runtime_status');
   },
   getNativeStatus: async () => {
     return { available: false, running: false, processIds: [], configDirectory: '', executablePath: null };
@@ -103,17 +108,52 @@ export const tauriAPI: IElectronAPI = {
   writeDebugLog: (entry: unknown) => {
     void invoke('write_debug_log', { entry });
   },
-  saveConfig: async (config: AppConfig, options?: SaveConfigOptions) => {
-    return await invoke('save_config', { config, options });
+  saveConfig: async (config: AppConfig, options?: SaveConfigOptions): Promise<SaveConfigResult> => {
+    try {
+      const result = await invoke<SaveConfigResult>('save_config', { config, options });
+      return {
+        success: Boolean(result?.success),
+        error: result?.error,
+        message: result?.message,
+      };
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        success: false,
+        error: message,
+        message,
+      };
+    }
   },
   previewConfig: (config: AppConfig) => {
     void invoke('preview_config', { config });
   },
   openConfigDirectory: async () => {
-    return await invoke('open_config_directory');
+    return await invoke<SaveConfigResult>('open_config_directory');
   },
   restartAsAdmin: async () => {
-    return await invoke('restart_as_admin');
+    return await invoke<SaveConfigResult>('restart_as_admin');
+  },
+  registerContextMenu: async (): Promise<SaveConfigResult> => {
+    try {
+      await invoke<void>('register_context_menu');
+      return { success: true };
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { success: false, error: message, message };
+    }
+  },
+  unregisterContextMenu: async (): Promise<SaveConfigResult> => {
+    try {
+      await invoke<void>('unregister_context_menu');
+      return { success: true };
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { success: false, error: message, message };
+    }
+  },
+  isContextMenuRegistered: async (): Promise<boolean> => {
+    return await invoke<boolean>('is_context_menu_registered');
   },
   setRadialBackend: async (_backend: RadialBackend) => {
     return { success: true };

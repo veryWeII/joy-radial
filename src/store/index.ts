@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import type { Action, AppConfig, AppSettings, AppState, NativeInputSettings, SaveConfigOptions, SkinPreset, ThemePreset, Wheel } from '../types'
+import type { Action, AppConfig, AppSettings, AppState, NativeInputSettings, SaveConfigOptions, SaveConfigResult, SkinPreset, ThemePreset, Wheel } from '../types'
 import { builtInThemeTemplates } from '../config/theme'
 import { defaultPhysicsConfig, physicsConfig, resetPhysicsConfig, updatePhysicsConfig, type PhysicsConfigPatch } from '../config/physics'
 export type {
@@ -762,9 +762,9 @@ export function swapSegments(segmentIndex: number, targetIndex: number) {
   store.segmentSelection = createSelectionForWheel(wheel, nextSelection)
 }
 
-export async function saveConfiguration(options: SaveConfigOptions = {}): Promise<{ success: boolean; message?: string }> {
+export async function saveConfiguration(options: SaveConfigOptions = {}): Promise<SaveConfigResult> {
   if (!store.menuConfig || !store.themeConfig) {
-    return { success: false, message: '配置未加载' }
+    return { success: false, error: '配置未加载', message: '配置未加载' }
   }
 
   try {
@@ -778,13 +778,14 @@ export async function saveConfiguration(options: SaveConfigOptions = {}): Promis
     }
     const result = await window.electronAPI.saveConfig(configToSave, options)
 
-    if (result.success) {
-      return { success: true, message: '配置已成功保存！' }
+    if (result?.success) {
+      return { success: true, message: result.message || '配置已成功保存！' }
     }
 
-    return { success: false, message: `保存失败: ${result.error ?? '未知错误'}` }
+    const errorDetail = result?.error || result?.message || '未知错误'
+    return { success: false, error: errorDetail, message: `保存失败: ${errorDetail}` }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    return { success: false, message: `保存时发生错误: ${message}` }
+    return { success: false, error: message, message: `保存时发生错误: ${message}` }
   }
 }

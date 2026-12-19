@@ -8,13 +8,23 @@
         <p>管理启动行为、权限、性能模式和维护入口。</p>
       </div>
       <div class="toolbar-actions">
-        <button class="secondary-button" type="button" @click="refreshStatus">
+        <button
+          class="secondary-button"
+          type="button"
+          :disabled="isRefreshingStatus"
+          @click="handleRefreshStatus"
+        >
           <RefreshCw :size="15" />
-          <span>刷新状态</span>
+          <span>{{ isRefreshingStatus ? '刷新中...' : '刷新状态' }}</span>
         </button>
-        <button class="primary-button" type="button" @click="handleSave">
+        <button
+          class="primary-button"
+          type="button"
+          :disabled="isSaving || isSavingStartup"
+          @click="handleSave"
+        >
           <Save :size="15" />
-          <span>保存设置</span>
+          <span>{{ isSaving ? '保存中...' : '保存设置' }}</span>
         </button>
         <span v-if="saveStatus" class="save-status" :class="{ success: isSuccess, error: !isSuccess }">
           {{ saveStatus }}
@@ -49,52 +59,92 @@
             <div class="panel-icon-wrap">
               <Rocket :size="18" />
             </div>
-            <div>
+            <div class="heading-copy">
               <h3>启动与权限</h3>
-              <p>控制应用启动方式、托盘行为，以及是否需要管理员权限。</p>
+              <p>控制应用启动方式、托盘行为，以及是否需要管理员权限；本区开关切换后即时保存。</p>
             </div>
+            <span
+              v-if="startupSaveBadge"
+              class="save-pill"
+              :class="{ error: startupSaveIsError, saving: isSavingStartup }"
+            >
+              {{ startupSaveBadge }}
+            </span>
+          </div>
+
+          <div v-if="startupError" class="startup-error-banner" role="alert">
+            <span>{{ startupError }}</span>
+            <button class="banner-dismiss" type="button" @click="startupError = ''">关闭</button>
           </div>
 
           <SettingToggle
             title="开机自启"
             description="登录 Windows 后自动启动轮盘助手。"
             :model-value="settings.launchAtLogin"
-            @update:model-value="updateAppSetting('launchAtLogin', $event)"
+            :disabled="isSavingStartup || isSaving"
+            :status-text="launchAtLoginStatus.text"
+            :status-tone="launchAtLoginStatus.tone"
+            @update:model-value="handleStartupToggle('launchAtLogin', $event)"
           />
           <SettingToggle
             title="启动时最小化到托盘"
             description="适合配合开机自启使用，启动后不主动显示控制台窗口。"
             :model-value="settings.startMinimized"
-            @update:model-value="updateAppSetting('startMinimized', $event)"
+            :disabled="isSavingStartup || isSaving"
+            @update:model-value="handleStartupToggle('startMinimized', $event)"
           />
           <SettingToggle
             title="关闭窗口时最小化到托盘"
             description="关闭控制台窗口时保持后台轮盘能力；关闭后仍可从托盘退出。"
             :model-value="settings.closeToTray"
-            @update:model-value="updateAppSetting('closeToTray', $event)"
+            :disabled="isSavingStartup || isSaving"
+            @update:model-value="handleStartupToggle('closeToTray', $event)"
           />
           <SettingToggle
             title="集成到 Windows 资源管理器右键菜单"
             description="在文件或文件夹右键菜单中添加「添加到 JoyRadial 轮盘」，一键快速将目标加入轮盘。"
             :model-value="settings.contextMenuIntegration"
-            @update:model-value="updateAppSetting('contextMenuIntegration', $event)"
+            :disabled="isSavingStartup || isSaving"
+            :status-text="contextMenuStatus.text"
+            :status-tone="contextMenuStatus.tone"
+            @update:model-value="handleStartupToggle('contextMenuIntegration', $event)"
           />
           <div class="status-row">
             <span>当前运行权限</span>
-            <strong :class="{ elevated: runtimeStatus?.isElevated }">
-              {{ runtimeStatus?.isElevated ? '管理员权限' : '普通用户权限' }}
+            <strong :class="{ elevated: isElevated }">
+              {{
+                runtimeStatus === null
+                  ? '检测中...'
+                  : isElevated
+                    ? '管理员权限'
+                    : '普通用户权限'
+              }}
             </strong>
           </div>
           <SettingToggle
             title="下次启动优先管理员运行"
             description="启动后若不是管理员权限，会尝试弹出 UAC 并以管理员身份重启。"
             :model-value="settings.runAsAdmin"
-            @update:model-value="updateAppSetting('runAsAdmin', $event)"
+            :disabled="isSavingStartup || isSaving"
+            @update:model-value="handleStartupToggle('runAsAdmin', $event)"
           />
           <div class="panel-action-box">
-            <button class="secondary-button wide" type="button" @click="handleRestartAsAdmin">
+            <button
+              class="secondary-button wide"
+              type="button"
+              :disabled="isElevated || isRestartingAsAdmin"
+              @click="handleRestartAsAdmin"
+            >
               <Shield :size="15" />
-              <span>立即以管理员身份重启</span>
+              <span>
+                {{
+                  isElevated
+                    ? '当前已为管理员权限'
+                    : isRestartingAsAdmin
+                      ? '正在请求管理员权限...'
+                      : '立即以管理员身份重启'
+                }}
+              </span>
             </button>
           </div>
         </section>
@@ -259,10 +309,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, defineComponent, h, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, defineComponent, h, nextTick, onMounted, onUnmounted, ref, type PropType } from 'vue'
 import { FolderOpen, Gauge, Maximize2, RefreshCw, Rocket, Save, Shield } from '@lucide/vue'
 import { saveConfiguration, store, updateAppSetting } from '../../../store'
 import type { AppRuntimeStatus, PerformanceMode, WheelOpenMode } from '../../../types'
+
+type SystemStatusTone = 'active' | 'muted' | 'warning'
+type StartupBooleanSettingKey =
+  | 'launchAtLogin'
+  | 'startMinimized'
+  | 'closeToTray'
+  | 'contextMenuIntegration'
+  | 'runAsAdmin'
 
 const SettingRange = defineComponent({
   name: 'SettingRange',
@@ -303,18 +361,34 @@ const SettingToggle = defineComponent({
     title: { type: String, required: true },
     description: { type: String, required: true },
     modelValue: { type: Boolean, required: true },
+    disabled: { type: Boolean, default: false },
+    statusText: { type: String, default: '' },
+    statusTone: { type: String as PropType<SystemStatusTone>, default: 'muted' },
   },
   emits: ['update:modelValue'],
   setup(props, { emit }) {
-    return () => h('label', { class: 'setting-row' }, [
+    return () => h('label', { class: ['setting-row', { disabled: props.disabled }] }, [
       h('span', { class: 'setting-copy' }, [
-        h('strong', props.title),
+        h('span', { class: 'setting-title-line' }, [
+          h('strong', props.title),
+          props.statusText
+            ? h('span', { class: ['system-status-tag', props.statusTone] }, props.statusText)
+            : null,
+        ]),
         h('small', props.description),
       ]),
       h('input', {
         type: 'checkbox',
         checked: props.modelValue,
-        onChange: (event: Event) => emit('update:modelValue', (event.target as HTMLInputElement).checked),
+        disabled: props.disabled,
+        onChange: (event: Event) => {
+          const target = event.target as HTMLInputElement
+          if (props.disabled) {
+            target.checked = props.modelValue
+            return
+          }
+          emit('update:modelValue', target.checked)
+        },
       }),
     ])
   },
@@ -338,9 +412,48 @@ const activeSettingsTab = ref<SettingsTabId>('startup')
 const saveStatus = ref('')
 const isSuccess = ref(false)
 const runtimeStatus = ref<AppRuntimeStatus | null>(null)
+const isSaving = ref(false)
+const isSavingStartup = ref(false)
+const isRefreshingStatus = ref(false)
+const isRestartingAsAdmin = ref(false)
+const startupSaveBadge = ref('')
+const startupSaveIsError = ref(false)
+const startupError = ref('')
 let statusTimeout: ReturnType<typeof setTimeout> | null = null
+let startupBadgeTimer: ReturnType<typeof setTimeout> | null = null
 
 const settings = computed(() => store.appSettings)
+const isElevated = computed(() => Boolean(runtimeStatus.value?.isElevated))
+const launchAtLoginStatus = computed<{ text: string; tone: SystemStatusTone }>(() => {
+  if (runtimeStatus.value === null) {
+    return { text: '检测中...', tone: 'muted' }
+  }
+  const enabledInSystem = Boolean(runtimeStatus.value.launchAtLoginEnabled)
+  const expected = Boolean(settings.value?.launchAtLogin)
+  if (enabledInSystem) {
+    return expected
+      ? { text: '已写入自启', tone: 'active' }
+      : { text: '系统仍已写入自启', tone: 'warning' }
+  }
+  return expected
+    ? { text: '未生效', tone: 'warning' }
+    : { text: '未生效', tone: 'muted' }
+})
+const contextMenuStatus = computed<{ text: string; tone: SystemStatusTone }>(() => {
+  if (runtimeStatus.value === null) {
+    return { text: '检测中...', tone: 'muted' }
+  }
+  const registeredInSystem = Boolean(runtimeStatus.value.contextMenuRegistered)
+  const expected = Boolean(settings.value?.contextMenuIntegration)
+  if (registeredInSystem) {
+    return expected
+      ? { text: '已注册', tone: 'active' }
+      : { text: '系统仍已注册', tone: 'warning' }
+  }
+  return expected
+    ? { text: '未注册', tone: 'warning' }
+    : { text: '未注册', tone: 'muted' }
+})
 const wheels = computed(() => store.menuConfig?.wheels ?? [])
 const currentWheelOpenMode = computed<WheelOpenMode>(() => settings.value?.wheelOpenMode ?? 'last')
 const resolvedFixedWheelId = computed(() => {
@@ -382,6 +495,25 @@ const performanceModes: Array<{ value: PerformanceMode; title: string; descripti
   { value: 'performance', title: '极限性能', description: '极简渲染，优先保证低延迟' },
 ]
 
+function extractErrorMessage(error: unknown): string {
+  if (typeof error === 'string') {
+    return error.trim() || '未知错误'
+  }
+  if (error instanceof Error) {
+    return error.message.trim() || '未知错误'
+  }
+  if (error && typeof error === 'object') {
+    const candidate = error as { error?: unknown; message?: unknown }
+    if (typeof candidate.error === 'string' && candidate.error.trim()) {
+      return candidate.error.trim()
+    }
+    if (typeof candidate.message === 'string' && candidate.message.trim()) {
+      return candidate.message.trim()
+    }
+  }
+  return String(error || '未知错误')
+}
+
 function showStatus(message: string, success: boolean) {
   saveStatus.value = message
   isSuccess.value = success
@@ -390,7 +522,23 @@ function showStatus(message: string, success: boolean) {
   }
   statusTimeout = setTimeout(() => {
     saveStatus.value = ''
-  }, 3000)
+    statusTimeout = null
+  }, success ? 3000 : 6000)
+}
+
+function setStartupFeedback(text: string, isError: boolean) {
+  startupSaveBadge.value = text
+  startupSaveIsError.value = isError
+  if (startupBadgeTimer) {
+    clearTimeout(startupBadgeTimer)
+    startupBadgeTimer = null
+  }
+  if (!isError && text && !isSavingStartup.value) {
+    startupBadgeTimer = setTimeout(() => {
+      startupSaveBadge.value = ''
+      startupBadgeTimer = null
+    }, 2200)
+  }
 }
 
 function updateWheelScale(value: string) {
@@ -417,42 +565,159 @@ function handleFixedWheelChange(wheelId: string) {
   updateAppSetting('fixedWheelId', wheelId)
 }
 
-async function refreshStatus() {
-  if (!window.electronAPI?.getRuntimeStatus) return
-  runtimeStatus.value = await window.electronAPI.getRuntimeStatus()
+async function refreshStatus(showErrorFeedback = false): Promise<boolean> {
+  if (!window.electronAPI?.getRuntimeStatus) return false
+  isRefreshingStatus.value = true
+  try {
+    runtimeStatus.value = await window.electronAPI.getRuntimeStatus()
+    return true
+  } catch (error) {
+    const errorDetail = extractErrorMessage(error)
+    if (showErrorFeedback) {
+      showStatus(`刷新状态失败：${errorDetail}`, false)
+    }
+    return false
+  } finally {
+    isRefreshingStatus.value = false
+  }
 }
 
-async function handleSave() {
+async function handleRefreshStatus() {
+  const ok = await refreshStatus(true)
+  if (ok) {
+    showStatus('运行状态已刷新', true)
+  }
+}
+
+async function handleStartupToggle(key: StartupBooleanSettingKey, nextValue: boolean) {
+  if (!settings.value || isSavingStartup.value || isSaving.value) return
+  const previousValue = settings.value[key]
+  if (previousValue === nextValue) return
+
+  isSavingStartup.value = true
+  startupError.value = ''
+  setStartupFeedback('正在保存...', false)
+
+  updateAppSetting(key, nextValue)
+  await nextTick()
+
   try {
     const result = await saveConfiguration()
     if (result.success) {
-      showStatus('基础设置已成功保存！', true)
+      await refreshStatus()
+      isSavingStartup.value = false
+      setStartupFeedback('已即时保存', false)
+      showStatus(result.message || '设置已即时保存并生效', true)
+      return
+    }
+
+    updateAppSetting(key, previousValue)
+    await refreshStatus()
+    const errorDetail = result.error || result.message || '未知错误'
+    const message = `保存失败：${errorDetail}`
+    startupError.value = message
+    setStartupFeedback('保存失败', true)
+    showStatus(message, false)
+  } catch (error) {
+    updateAppSetting(key, previousValue)
+    await refreshStatus()
+    const errorDetail = extractErrorMessage(error)
+    const message = `保存失败：${errorDetail}`
+    startupError.value = message
+    setStartupFeedback('保存失败', true)
+    showStatus(message, false)
+  } finally {
+    isSavingStartup.value = false
+  }
+}
+
+async function handleSave() {
+  if (isSaving.value || isSavingStartup.value) return
+  isSaving.value = true
+  startupError.value = ''
+  try {
+    const result = await saveConfiguration()
+    if (result.success) {
+      await refreshStatus()
+      showStatus(result.message || '基础设置已成功保存！', true)
     } else {
-      showStatus(`保存失败：${result.message || '未知错误'}`, false)
+      const errorDetail = result.error || result.message || '未知错误'
+      const message = `保存失败：${errorDetail}`
+      await refreshStatus()
+      showStatus(message, false)
+      if (activeSettingsTab.value === 'startup') {
+        startupError.value = message
+      }
     }
   } catch (error) {
-    showStatus(`保存失败：${String(error)}`, false)
+    const errorDetail = extractErrorMessage(error)
+    const message = `保存失败：${errorDetail}`
+    await refreshStatus()
+    showStatus(message, false)
+    if (activeSettingsTab.value === 'startup') {
+      startupError.value = message
+    }
+  } finally {
+    isSaving.value = false
   }
 }
 
 async function handleOpenConfigDirectory() {
   if (!window.electronAPI?.openConfigDirectory) return
-  const result = await window.electronAPI.openConfigDirectory()
-  if (!result.success) {
-    showStatus(`打开目录失败：${result.error ?? '未知错误'}`, false)
+  try {
+    const result = await window.electronAPI.openConfigDirectory()
+    if (!result?.success) {
+      showStatus(`打开目录失败：${result?.error || result?.message || '未知错误'}`, false)
+    }
+  } catch (error) {
+    showStatus(`打开目录失败：${extractErrorMessage(error)}`, false)
   }
 }
 
 async function handleRestartAsAdmin() {
-  if (!window.electronAPI?.restartAsAdmin) return
-  const result = await window.electronAPI.restartAsAdmin()
-  if (!result.success) {
-    showStatus(`提权重启失败：${result.error ?? '未知错误'}`, false)
+  if (isElevated.value || isRestartingAsAdmin.value) return
+  if (!window.electronAPI?.restartAsAdmin) {
+    const message = '提权重启失败：当前环境不支持管理员重启接口'
+    startupError.value = message
+    showStatus(message, false)
+    return
+  }
+
+  isRestartingAsAdmin.value = true
+  startupError.value = ''
+  try {
+    const result = await window.electronAPI.restartAsAdmin()
+    if (result?.success) {
+      showStatus('已发起管理员重启，正在切换权限...', true)
+    } else {
+      const errorDetail = result?.error || result?.message || '用户取消授权或系统拒绝提权'
+      const message = `提权重启失败：${errorDetail}`
+      startupError.value = message
+      showStatus(message, false)
+    }
+  } catch (error) {
+    const errorDetail = extractErrorMessage(error)
+    const message = `提权重启失败：${errorDetail}`
+    startupError.value = message
+    showStatus(message, false)
+  } finally {
+    isRestartingAsAdmin.value = false
   }
 }
 
 onMounted(() => {
   void refreshStatus()
+})
+
+onUnmounted(() => {
+  if (statusTimeout) {
+    clearTimeout(statusTimeout)
+    statusTimeout = null
+  }
+  if (startupBadgeTimer) {
+    clearTimeout(startupBadgeTimer)
+    startupBadgeTimer = null
+  }
 })
 </script>
 
@@ -627,6 +892,61 @@ onMounted(() => {
   border-bottom: 1px solid var(--border-light);
 }
 
+.heading-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.save-pill {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--success-subtle);
+  color: var(--success);
+  flex-shrink: 0;
+}
+
+.save-pill.saving {
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
+.save-pill.error {
+  background: var(--danger-subtle);
+  color: var(--danger);
+}
+
+.startup-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid rgba(220, 38, 38, 0.18);
+  background: var(--danger-subtle);
+  color: var(--danger);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.banner-dismiss {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border: 1px solid rgba(220, 38, 38, 0.3);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--danger);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.banner-dismiss:hover {
+  background: rgba(220, 38, 38, 0.1);
+}
+
 .panel-icon-wrap {
   width: 34px;
   height: 34px;
@@ -668,35 +988,85 @@ onMounted(() => {
   cursor: pointer;
 }
 
+.setting-row.disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
 .setting-row:hover {
   background: var(--bg-hover);
 }
 
-.setting-copy {
+.setting-row.disabled:hover {
+  background: transparent;
+}
+
+.setting-row :deep(.setting-copy) {
   display: flex;
   flex-direction: column;
   gap: 3px;
   min-width: 0;
 }
 
-.setting-copy strong,
+.setting-row :deep(.setting-title-line) {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.setting-row :deep(.system-status-tag) {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  border: 1px solid var(--border-subtle);
+}
+
+.setting-row :deep(.system-status-tag.active) {
+  background: var(--success-subtle);
+  color: var(--success);
+  border-color: rgba(22, 163, 74, 0.22);
+}
+
+.setting-row :deep(.system-status-tag.muted) {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+}
+
+.setting-row :deep(.system-status-tag.warning) {
+  background: var(--warning-subtle);
+  color: var(--warning);
+  border-color: rgba(245, 158, 11, 0.3);
+}
+
+.setting-row :deep(.setting-copy strong),
 .status-row span {
   color: var(--text-main);
   font-size: 13px;
   font-weight: 600;
 }
 
-.setting-copy small {
+.setting-row :deep(.setting-copy small) {
   color: var(--text-muted);
   font-size: 12px;
   line-height: 1.45;
 }
 
+.setting-row :deep(input[type='checkbox']),
 input[type='checkbox'] {
   width: 38px;
   height: 20px;
   accent-color: var(--primary);
   cursor: pointer;
+}
+
+.setting-row :deep(input[type='checkbox']:disabled),
+input[type='checkbox']:disabled {
+  cursor: not-allowed;
 }
 
 .status-row strong {
@@ -975,7 +1345,7 @@ input[type='checkbox'] {
   box-shadow: 0 1px 2px rgba(37, 99, 235, 0.2);
 }
 
-.primary-button:hover {
+.primary-button:hover:not(:disabled) {
   background: var(--primary-hover);
   border-color: var(--primary-hover);
 }
@@ -986,10 +1356,16 @@ input[type='checkbox'] {
   color: var(--text-regular);
 }
 
-.secondary-button:hover {
+.secondary-button:hover:not(:disabled) {
   background: var(--bg-hover);
   border-color: var(--text-muted);
   color: var(--text-main);
+}
+
+.primary-button:disabled,
+.secondary-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .secondary-button.wide {

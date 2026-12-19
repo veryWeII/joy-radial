@@ -31,6 +31,9 @@ export interface IElectronAPI {
   previewConfig: (config: AppConfig) => void;
   openConfigDirectory: () => Promise<SaveConfigResult>;
   restartAsAdmin: () => Promise<SaveConfigResult>;
+  registerContextMenu: () => Promise<SaveConfigResult>;
+  unregisterContextMenu: () => Promise<SaveConfigResult>;
+  isContextMenuRegistered: () => Promise<boolean>;
   setRadialBackend: (backend: RadialBackend, options?: { restart?: boolean }) => Promise<SaveConfigResult & { path?: string }>;
   startNativeMode: (options?: { restart?: boolean }) => Promise<SaveConfigResult & { path?: string }>;
   stopNativeMode: () => Promise<SaveConfigResult>;

@@ -260,6 +260,7 @@ export interface AppState {
 export interface SaveConfigResult {
   success: boolean;
   error?: string;
+  message?: string;
 }
 
 export interface SaveConfigOptions {
@@ -277,12 +278,14 @@ export type PathSelectionMode = 'file' | 'directory' | 'both';
 
 export interface AppRuntimeStatus {
   launchAtLoginEnabled: boolean;
-  contextMenuRegistered?: boolean;
+  contextMenuRegistered: boolean;
   isElevated: boolean;
   configDirectory: string;
   isPackaged: boolean;
   activeRadialBackend: RadialBackend;
 }
+
+export type RuntimeStatus = AppRuntimeStatus;
 
 export interface NativeRuntimeStatus {
   available: boolean;

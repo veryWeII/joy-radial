@@ -2,12 +2,17 @@ use crate::config::{
     append_log, get_full_app_config, get_user_menu_config, save_user_menu_config,
 };
 use serde_json::Value;
+use std::path::Path;
 use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HGLOBAL, HWND};
+use windows::core::{Interface, BSTR, PCWSTR, VARIANT};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HGLOBAL, HWND, RPC_E_CHANGED_MODE};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoUninitialize, IDispatch, IServiceProvider,
+    CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED,
+};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
 };
@@ -21,8 +26,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     keybd_event, MapVirtualKeyW, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
     MAPVK_VK_TO_VSC, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
-use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::Shell::{
+    IShellBrowser, IShellDispatch2, IShellFolderViewDual, IShellView, IShellWindows,
+    ShellExecuteW, ShellWindows, CSIDL_DESKTOP, SID_STopLevelBrowser, SVGIO_BACKGROUND,
+    SWC_DESKTOP, SWFO_NEEDDISPATCH,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AllowSetForegroundWindow, ASFW_ANY, SW_SHOWNORMAL,
+};
 
 const CF_UNICODETEXT: u32 = 13;
 static CURRENT_ACTION: Mutex<Option<Value>> = Mutex::new(None);
@@ -509,17 +520,208 @@ fn simulate_key_combo(keys: &[u8]) {
     }
 }
 
-fn open_target(target: &str) {
-    let wide: Vec<u16> = target.encode_utf16().chain(Some(0)).collect();
+struct ComInitGuard;
+
+impl ComInitGuard {
+    fn init_sta() -> Result<Option<Self>, String> {
+        let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        if hr.is_ok() {
+            Ok(Some(Self))
+        } else if hr == RPC_E_CHANGED_MODE {
+            Ok(None)
+        } else {
+            Err(format!("CoInitializeEx(COINIT_APARTMENTTHREADED) failed: {hr:?}"))
+        }
+    }
+}
+
+impl Drop for ComInitGuard {
+    fn drop(&mut self) {
+        unsafe {
+            CoUninitialize();
+        }
+    }
+}
+
+fn with_sta_com<F, R>(f: F) -> Result<R, String>
+where
+    F: FnOnce() -> Result<R, String> + Send + 'static,
+    R: Send + 'static,
+{
+    match ComInitGuard::init_sta()? {
+        Some(_guard) => f(),
+        None => {
+            let handle = thread::Builder::new()
+                .name("explorer-com-sta".to_string())
+                .spawn(move || {
+                    let _guard = ComInitGuard::init_sta()?
+                        .ok_or_else(|| "STA worker thread unexpectedly reported RPC_E_CHANGED_MODE".to_string())?;
+                    f()
+                })
+                .map_err(|e| format!("failed to spawn STA COM thread: {e}"))?;
+            handle
+                .join()
+                .map_err(|_| "STA COM thread panicked".to_string())?
+        }
+    }
+}
+
+fn normalize_launch_target(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+        let inner = &trimmed[1..trimmed.len() - 1];
+        if !inner.contains('"') {
+            return inner.to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
+fn resolve_working_dir(target: &str) -> Option<String> {
+    let path = Path::new(target);
+    if !path.is_file() {
+        return None;
+    }
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        if ext.eq_ignore_ascii_case("lnk") || ext.eq_ignore_ascii_case("url") {
+            return None;
+        }
+    }
+    let parent = path.parent()?;
+    if parent.as_os_str().is_empty() {
+        return None;
+    }
+    Some(parent.to_string_lossy().into_owned())
+}
+
+fn acquire_explorer_shell_dispatch() -> Result<IShellDispatch2, String> {
     unsafe {
+        let shell_windows: IShellWindows =
+            CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)
+                .map_err(|e| format!("CoCreateInstance(ShellWindows) failed: {e}"))?;
+
+        let loc = VARIANT::from(CSIDL_DESKTOP as i32);
+        let empty = VARIANT::default();
+        let mut hwnd: i32 = 0;
+        let desktop_disp: IDispatch = shell_windows
+            .FindWindowSW(&loc, &empty, SWC_DESKTOP, &mut hwnd, SWFO_NEEDDISPATCH)
+            .map_err(|e| format!("IShellWindows::FindWindowSW(CSIDL_DESKTOP) failed: {e}"))?;
+
+        let service_provider: IServiceProvider = desktop_disp
+            .cast()
+            .map_err(|e| format!("cast desktop IDispatch to IServiceProvider failed: {e}"))?;
+        let shell_browser: IShellBrowser = service_provider
+            .QueryService(&SID_STopLevelBrowser)
+            .map_err(|e| format!("QueryService(SID_STopLevelBrowser) failed: {e}"))?;
+
+        let shell_view: IShellView = shell_browser
+            .QueryActiveShellView()
+            .map_err(|e| format!("IShellBrowser::QueryActiveShellView failed: {e}"))?;
+        let bg_disp: IDispatch = shell_view
+            .GetItemObject(SVGIO_BACKGROUND)
+            .map_err(|e| format!("IShellView::GetItemObject(SVGIO_BACKGROUND) failed: {e}"))?;
+
+        let folder_view: IShellFolderViewDual = bg_disp
+            .cast()
+            .map_err(|e| format!("cast background IDispatch to IShellFolderViewDual failed: {e}"))?;
+        let app_disp: IDispatch = folder_view
+            .Application()
+            .map_err(|e| format!("IShellFolderViewDual::Application failed: {e}"))?;
+
+        app_disp
+            .cast()
+            .map_err(|e| format!("cast Application IDispatch to IShellDispatch2 failed: {e}"))
+    }
+}
+
+fn launch_via_explorer(target: &str, working_dir: Option<&str>) -> Result<(), String> {
+    let target_owned = target.to_string();
+    let working_dir_owned = working_dir.map(str::to_string);
+
+    with_sta_com(move || {
+        let shell_dispatch = acquire_explorer_shell_dispatch()?;
+        let v_dir = match working_dir_owned.as_deref() {
+            Some(dir) => VARIANT::from(dir),
+            None => VARIANT::default(),
+        };
+        unsafe {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+            shell_dispatch
+                .ShellExecute(
+                    &BSTR::from(target_owned.as_str()),
+                    &VARIANT::default(),
+                    &v_dir,
+                    &VARIANT::from("open"),
+                    &VARIANT::from(SW_SHOWNORMAL.0),
+                )
+                .map_err(|e| format!("IShellDispatch2::ShellExecute failed: {e}"))
+        }
+    })
+}
+
+fn launch_via_shell_execute(target: &str, working_dir: Option<&str>) -> Result<(), String> {
+    let target_wide: Vec<u16> = target.encode_utf16().chain(Some(0)).collect();
+    let dir_wide: Option<Vec<u16>> = working_dir.map(|d| d.encode_utf16().chain(Some(0)).collect());
+    let dir_pcwstr = match &dir_wide {
+        Some(buf) => PCWSTR(buf.as_ptr()),
+        None => PCWSTR::null(),
+    };
+    let ret = unsafe {
         ShellExecuteW(
             HWND(0 as _),
             windows::core::w!("open"),
-            PCWSTR(wide.as_ptr()),
+            PCWSTR(target_wide.as_ptr()),
             PCWSTR::null(),
-            PCWSTR::null(),
+            dir_pcwstr,
             SW_SHOWNORMAL,
-        );
+        )
+    };
+    let code = ret.0 as isize;
+    if code <= 32 {
+        Err(format!("ShellExecuteW failed with code {code}"))
+    } else {
+        Ok(())
+    }
+}
+
+fn open_target(target: &str) {
+    let normalized = normalize_launch_target(target);
+    if normalized.is_empty() {
+        return;
+    }
+
+    let working_dir = resolve_working_dir(&normalized);
+    match launch_via_explorer(&normalized, working_dir.as_deref()) {
+        Ok(()) => {
+            append_log(
+                "INFO",
+                &format!(
+                    "Launched via Explorer COM: target='{normalized}', working_dir={working_dir:?}"
+                ),
+            );
+        }
+        Err(err) => {
+            append_log(
+                "WARN",
+                &format!(
+                    "Explorer COM launch failed for '{normalized}': {err}; falling back to ShellExecuteW"
+                ),
+            );
+            if let Err(fallback_err) = launch_via_shell_execute(&normalized, working_dir.as_deref())
+            {
+                append_log(
+                    "ERROR",
+                    &format!(
+                        "ShellExecuteW fallback also failed for '{normalized}': {fallback_err}"
+                    ),
+                );
+            } else {
+                append_log(
+                    "INFO",
+                    &format!("Launched via ShellExecuteW fallback: target='{normalized}'"),
+                );
+            }
+        }
     }
 }
 
@@ -645,5 +847,161 @@ mod tests {
         for vk in [b'A', b'C', b'V', 0x0D, 0x10, 0x11, 0x12, 0x20, 0xA2, 0xA4] {
             assert!(!is_extended_vk(vk), "expected 0x{vk:02X} not to be extended");
         }
+    }
+
+    #[test]
+    fn test_normalize_launch_target() {
+        assert_eq!(normalize_launch_target("   "), "");
+        assert_eq!(
+            normalize_launch_target(r#"  "C:\Program Files\App\app.exe"  "#),
+            r#"C:\Program Files\App\app.exe"#
+        );
+        assert_eq!(
+            normalize_launch_target(r#"C:\Windows\notepad.exe"#),
+            r#"C:\Windows\notepad.exe"#
+        );
+        assert_eq!(
+            normalize_launch_target("  https://example.com/path?a=1  "),
+            "https://example.com/path?a=1"
+        );
+        // 内部存在额外双引号时不剥离外层双引号
+        assert_eq!(
+            normalize_launch_target(r#""C:\App\tool.exe" --arg "foo""#),
+            r#""C:\App\tool.exe" --arg "foo""#
+        );
+    }
+
+    #[test]
+    fn test_resolve_working_dir() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let temp_dir = std::env::temp_dir().join(format!(
+            "joy_radial_wd_test_{}_{}",
+            std::process::id(),
+            unique
+        ));
+        std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+
+        let exe_path = temp_dir.join("sample.exe");
+        let lnk_path = temp_dir.join("shortcut.LNK");
+        let url_path = temp_dir.join("bookmark.url");
+        std::fs::write(&exe_path, b"").expect("create temp exe");
+        std::fs::write(&lnk_path, b"").expect("create temp lnk");
+        std::fs::write(&url_path, b"").expect("create temp url");
+
+        let expected_parent = temp_dir.to_string_lossy().into_owned();
+        assert_eq!(
+            resolve_working_dir(&exe_path.to_string_lossy()),
+            Some(expected_parent)
+        );
+        assert_eq!(resolve_working_dir(&lnk_path.to_string_lossy()), None);
+        assert_eq!(resolve_working_dir(&url_path.to_string_lossy()), None);
+        assert_eq!(resolve_working_dir(&temp_dir.to_string_lossy()), None);
+        assert_eq!(resolve_working_dir("https://example.com"), None);
+        assert_eq!(resolve_working_dir("explorer.exe"), None);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn explorer_com_shell_dispatch_is_reachable() {
+        let res = with_sta_com(|| acquire_explorer_shell_dispatch().map(|_| ()));
+        assert!(
+            res.is_ok(),
+            "expected Explorer COM IShellDispatch2 to be reachable, got: {res:?}"
+        );
+    }
+
+    #[test]
+    #[ignore = "spawns a real winver.exe window via Explorer COM to verify PPID == explorer.exe"]
+    fn verify_explorer_com_spawns_under_explorer() {
+        use std::collections::{HashMap, HashSet};
+        use std::time::Instant;
+        use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+
+        fn snapshot_processes() -> HashMap<u32, (u32, String)> {
+            let mut procs = HashMap::new();
+            unsafe {
+                let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+                    .expect("CreateToolhelp32Snapshot failed");
+                let mut entry = PROCESSENTRY32W {
+                    dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                    ..Default::default()
+                };
+                if Process32FirstW(snapshot, &mut entry).is_ok() {
+                    loop {
+                        let nul_pos = entry
+                            .szExeFile
+                            .iter()
+                            .position(|&c| c == 0)
+                            .unwrap_or(entry.szExeFile.len());
+                        let exe_name = String::from_utf16_lossy(&entry.szExeFile[..nul_pos]);
+                        procs.insert(
+                            entry.th32ProcessID,
+                            (entry.th32ParentProcessID, exe_name),
+                        );
+                        if Process32NextW(snapshot, &mut entry).is_err() {
+                            break;
+                        }
+                    }
+                }
+                let _ = CloseHandle(snapshot);
+            }
+            procs
+        }
+
+        let before_pids: HashSet<u32> = snapshot_processes()
+            .into_iter()
+            .filter(|(_, (_, name))| name.eq_ignore_ascii_case("winver.exe"))
+            .map(|(pid, _)| pid)
+            .collect();
+
+        launch_via_explorer(r"C:\Windows\System32\winver.exe", None)
+            .expect("launch_via_explorer(winver.exe) failed");
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut found: Option<(u32, u32, Option<String>)> = None;
+
+        while Instant::now() < deadline {
+            let procs = snapshot_processes();
+            if let Some((&pid, &(ppid, _))) = procs.iter().find(|(&pid, (_, name))| {
+                name.eq_ignore_ascii_case("winver.exe") && !before_pids.contains(&pid)
+            }) {
+                let parent_name = procs.get(&ppid).map(|(_, name)| name.clone());
+                found = Some((pid, ppid, parent_name));
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+
+        let (winver_pid, winver_ppid, parent_name) =
+            found.expect("timed out waiting for new winver.exe process within 3s");
+
+        // 立即关闭本次新建的 winver.exe，避免残留窗口
+        unsafe {
+            if let Ok(handle) = OpenProcess(PROCESS_TERMINATE, false, winver_pid) {
+                let _ = TerminateProcess(handle, 0);
+                let _ = CloseHandle(handle);
+            }
+        }
+
+        let current_pid = std::process::id();
+        println!(
+            "[PPID VERIFY] test_pid={current_pid}, winver_pid={winver_pid}, winver_ppid={winver_ppid}, parent_name={parent_name:?}"
+        );
+
+        assert_ne!(
+            winver_ppid, current_pid,
+            "winver.exe PPID should not be the test process PID ({current_pid})"
+        );
+        assert!(
+            parent_name
+                .as_deref()
+                .map(|n| n.eq_ignore_ascii_case("explorer.exe"))
+                .unwrap_or(false),
+            "expected winver.exe parent process to be explorer.exe, got: {parent_name:?} (ppid={winver_ppid})"
+        );
     }
 }

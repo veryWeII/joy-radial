@@ -107,9 +107,14 @@ pub fn get_icons_dir() -> PathBuf {
 }
 
 pub fn get_log_file_path() -> PathBuf {
-    let mut dir = get_config_dir();
-    dir.push("app.log");
-    dir
+    match dirs_next::data_dir() {
+        Some(_) => {
+            let mut dir = get_config_dir();
+            dir.push("app.log");
+            dir
+        }
+        None => PathBuf::from("app.log"),
+    }
 }
 
 fn ensure_log_size_limit(path: &Path) {
@@ -144,13 +149,9 @@ pub fn append_log(level: &str, msg: &str) {
     let timestamp = chrono_local();
     let line = format!("[{}] [{}] {}\n", timestamp, level, msg);
 
-    // 1. 写入 AppData 目录
+    // 统一写入 %APPDATA%\joy-radial\app.log（仅无法获取 AppData 时由 get_log_file_path 兜底当前目录）
     let path = get_log_file_path();
     write_to_log_file(&path, &line);
-
-    // 2. 写入当前工作目录 (项目根目录 app.log，方便直接在编辑器中查看)
-    let local_path = PathBuf::from("app.log");
-    write_to_log_file(&local_path, &line);
 }
 
 fn chrono_local() -> String {
@@ -222,16 +223,25 @@ pub fn save_user_menu_config(user_config: &serde_json::Value) -> Result<(), Stri
     Ok(())
 }
 
+pub fn load_app_settings() -> AppSettings {
+    let dir = get_config_dir();
+    let appdata_settings_path = dir.join("app-settings.json");
+    let root_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let root_settings_path = root_dir.join("app-settings.json");
+
+    read_json_file(&appdata_settings_path)
+        .or_else(|| read_json_file(&root_settings_path))
+        .unwrap_or_default()
+}
+
 pub fn get_full_app_config() -> serde_json::Value {
     let dir = get_config_dir();
     let appdata_user_path = dir.join("user-config.json");
     let appdata_theme_path = dir.join("theme-config.json");
-    let appdata_settings_path = dir.join("app-settings.json");
 
     let root_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let root_user_path = root_dir.join("user-config.json");
     let root_theme_path = root_dir.join("theme-config.json");
-    let root_settings_path = root_dir.join("app-settings.json");
 
     let user_config: serde_json::Value = read_json_file(&appdata_user_path)
         .or_else(|| read_json_file(&root_user_path))
@@ -264,9 +274,7 @@ pub fn get_full_app_config() -> serde_json::Value {
             })
         });
 
-    let app_settings: AppSettings = read_json_file(&appdata_settings_path)
-        .or_else(|| read_json_file(&root_settings_path))
-        .unwrap_or_default();
+    let app_settings = load_app_settings();
 
     serde_json::json!({
         "menuConfig": user_config,
@@ -275,9 +283,51 @@ pub fn get_full_app_config() -> serde_json::Value {
     })
 }
 
+pub fn normalize_cli_target_path(raw: &str) -> PathBuf {
+    let mut s = raw.trim().to_string();
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        s = rest.to_string();
+    }
+
+    // 防御性修正：剥离成对引号或因旧版 "%V" 盘符根目录转义残留的末尾引号（如 `D:"`）
+    if s.len() >= 2 && s.starts_with('"') && s.ends_with('"') {
+        s = s[1..s.len() - 1].to_string();
+    } else if s.ends_with('"') {
+        s.pop();
+    }
+
+    // 处理 `%V\.` 展开产生的 `\.` / `/.` 结尾（含盘符根目录 `D:\\.` -> `D:\`，普通目录 `D:\foo\.` -> `D:\foo`）
+    if s.ends_with(r"\.") || s.ends_with("/.") {
+        s.pop();
+        while s.ends_with('\\') || s.ends_with('/') {
+            let is_drive_root = s.len() == 3
+                && s.as_bytes()[0].is_ascii_alphabetic()
+                && s.as_bytes()[1] == b':';
+            if is_drive_root {
+                break;
+            }
+            s.pop();
+        }
+    }
+
+    if s.len() == 2 && s.as_bytes()[0].is_ascii_alphabetic() && s.as_bytes()[1] == b':' {
+        s.push('\\');
+    } else if s.len() == 3
+        && s.as_bytes()[0].is_ascii_alphabetic()
+        && s.as_bytes()[1] == b':'
+        && s.as_bytes()[2] == b'/'
+    {
+        s.pop();
+        s.push('\\');
+    }
+
+    PathBuf::from(s)
+}
+
 pub fn append_path_to_user_config(path: &Path) -> Result<(String, String), String> {
-    let clean_str = path.to_string_lossy().to_string();
-    let clean_path_str = clean_str.strip_prefix(r"\\?\").unwrap_or(&clean_str).to_string();
+    let normalized = normalize_cli_target_path(&path.to_string_lossy());
+    let path = normalized.as_path();
+    let clean_path_str = path.to_string_lossy().to_string();
 
     let (item_name, item) = if path.is_dir() {
         let dir_name = path
@@ -395,4 +445,39 @@ pub fn append_path_to_user_config(path: &Path) -> Result<(String, String), Strin
 
     save_user_menu_config(&user_config)?;
     Ok((item_name, clean_path_str))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_cli_target_path;
+    use std::path::PathBuf;
+
+    #[test]
+    fn normalize_cli_target_path_handles_drive_roots_and_dots() {
+        assert_eq!(normalize_cli_target_path(r"D:\."), PathBuf::from(r"D:\"));
+        assert_eq!(normalize_cli_target_path(r"D:\\."), PathBuf::from(r"D:\"));
+        assert_eq!(normalize_cli_target_path(r"D:\"), PathBuf::from(r"D:\"));
+        assert_eq!(normalize_cli_target_path(r#"D:""#), PathBuf::from(r"D:\"));
+        assert_eq!(normalize_cli_target_path(r"D:/."), PathBuf::from(r"D:\"));
+    }
+
+    #[test]
+    fn normalize_cli_target_path_handles_nested_and_spaced_dirs() {
+        assert_eq!(
+            normalize_cli_target_path(r"C:\Users\demo\."),
+            PathBuf::from(r"C:\Users\demo")
+        );
+        assert_eq!(
+            normalize_cli_target_path(r"C:\My Folder\."),
+            PathBuf::from(r"C:\My Folder")
+        );
+        assert_eq!(
+            normalize_cli_target_path(r#""C:\My Folder\.""#),
+            PathBuf::from(r"C:\My Folder")
+        );
+        assert_eq!(
+            normalize_cli_target_path(r"\\?\D:\."),
+            PathBuf::from(r"D:\")
+        );
+    }
 }

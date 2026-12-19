@@ -6,8 +6,8 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 #[cfg(target_os = "windows")]
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegOpenKeyExW, RegSetValueExW, HKEY,
-    HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE,
 };
 
 #[cfg(target_os = "windows")]
@@ -35,7 +35,7 @@ const MENU_TEXT: &str = "添加到 JoyRadial 轮盘";
 const SUBKEY_TARGETS: &[(&str, &str)] = &[
     ("Software\\Classes\\*\\shell\\JoyRadialAdd", "%1"),
     ("Software\\Classes\\Directory\\shell\\JoyRadialAdd", "%1"),
-    ("Software\\Classes\\Directory\\Background\\shell\\JoyRadialAdd", "%V"),
+    ("Software\\Classes\\Directory\\Background\\shell\\JoyRadialAdd", "%V\\."),
 ];
 
 pub fn register_shell_menu() -> Result<(), String> {
@@ -209,29 +209,97 @@ pub fn unregister_shell_menu() -> Result<(), String> {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn extract_exe_from_command(cmd: &str) -> Option<&str> {
+    let trimmed = cmd.trim();
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        let end = rest.find('"')?;
+        Some(&rest[..end])
+    } else {
+        trimmed.split_whitespace().next()
+    }
+}
+
 pub fn is_shell_menu_registered() -> bool {
     #[cfg(target_os = "windows")]
     {
-        let check_key = SUBKEY_TARGETS[0].0;
-        let key_wide = to_wide_null(check_key);
-        let mut hkey = HKEY::default();
-        let status = unsafe {
-            RegOpenKeyExW(
-                HKEY_CURRENT_USER,
-                PCWSTR::from_raw(key_wide.as_ptr()),
-                0,
-                KEY_READ,
-                &mut hkey,
-            )
+        let Ok(exe_path) = env::current_exe() else {
+            return false;
         };
-        if status == ERROR_SUCCESS {
-            unsafe {
-                let _ = RegCloseKey(hkey);
+        let path_str = exe_path.to_string_lossy();
+        let current_exe_lower = path_str
+            .strip_prefix(r"\\?\")
+            .unwrap_or(&path_str)
+            .to_lowercase();
+
+        for (base_key_path, _) in SUBKEY_TARGETS {
+            let cmd_key_path = format!("{}\\command", base_key_path);
+            let key_wide = to_wide_null(&cmd_key_path);
+            let mut hkey = HKEY::default();
+            let status = unsafe {
+                RegOpenKeyExW(
+                    HKEY_CURRENT_USER,
+                    PCWSTR::from_raw(key_wide.as_ptr()),
+                    0,
+                    KEY_READ,
+                    &mut hkey,
+                )
+            };
+            if status != ERROR_SUCCESS {
+                return false;
             }
-            true
-        } else {
-            false
+            let _guard = KeyGuard(hkey);
+
+            let mut val_type = REG_VALUE_TYPE::default();
+            let mut byte_len: u32 = 0;
+            let size_res = unsafe {
+                RegQueryValueExW(
+                    hkey,
+                    PCWSTR::null(),
+                    None,
+                    Some(&mut val_type),
+                    None,
+                    Some(&mut byte_len),
+                )
+            };
+            if size_res != ERROR_SUCCESS || byte_len <= 2 {
+                return false;
+            }
+
+            let mut buffer = vec![0u8; byte_len as usize];
+            let data_res = unsafe {
+                RegQueryValueExW(
+                    hkey,
+                    PCWSTR::null(),
+                    None,
+                    Some(&mut val_type),
+                    Some(buffer.as_mut_ptr()),
+                    Some(&mut byte_len),
+                )
+            };
+            if data_res != ERROR_SUCCESS {
+                return false;
+            }
+
+            let u16_len = (byte_len as usize) / 2;
+            let u16_slice =
+                unsafe { std::slice::from_raw_parts(buffer.as_ptr() as *const u16, u16_len) };
+            let cmd_str = String::from_utf16_lossy(u16_slice);
+            let cmd_trimmed = cmd_str.trim_matches('\0').trim();
+            let Some(registered_exe) = extract_exe_from_command(cmd_trimmed) else {
+                return false;
+            };
+            let registered_exe_lower = registered_exe
+                .strip_prefix(r"\\?\")
+                .unwrap_or(registered_exe)
+                .to_lowercase();
+
+            if registered_exe_lower != current_exe_lower {
+                return false;
+            }
         }
+
+        true
     }
 
     #[cfg(not(target_os = "windows"))]
